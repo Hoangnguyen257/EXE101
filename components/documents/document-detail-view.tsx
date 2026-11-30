@@ -1,20 +1,19 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import {
   ArrowLeftIcon,
-  FileTextIcon,
   PencilIcon,
   Share2Icon,
   DownloadIcon,
   PrinterIcon,
-  CalendarIcon,
   ArchiveIcon,
-  CheckCircle2Icon,
-  ClockIcon,
-  BuildingIcon,
-  PackageIcon,
   CopyIcon,
+  FileType2Icon,
+  ShieldCheckIcon,
+  HistoryIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { QRCodeSVG } from 'qrcode.react'
@@ -23,8 +22,17 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
 import { useApp } from '@/components/app/app-provider'
-import { DOC_TYPE_LABEL, formatDate, formatDateTime, formatRelative, formatSize } from '@/lib/labels'
+import { AUDIT_ACTION_LABEL, DOC_TYPE_LABEL, formatAuditTimestamp, formatDate, formatDateTime, formatRelative, formatSize } from '@/lib/labels'
 import type { Customer, DocumentFile, Shipment, ArchiveBox, User } from '@/lib/types'
+
+interface DocAuditLogItem {
+  id: string
+  userId: string
+  action: string
+  status: string
+  at: string
+  diffJson?: string
+}
 
 interface DocumentDetailViewProps {
   document: DocumentFile
@@ -32,6 +40,7 @@ interface DocumentDetailViewProps {
   customer: Customer
   archiveBox: ArchiveBox | null
   users: User[]
+  auditLogs?: DocAuditLogItem[]
 }
 
 export function DocumentDetailView({
@@ -40,12 +49,43 @@ export function DocumentDetailView({
   customer,
   archiveBox,
   users,
+  auditLogs = [],
 }: DocumentDetailViewProps) {
+  const router = useRouter()
   const { openShare } = useApp()
+  const [converting, setConverting] = useState(false)
   const userName = (id: string) => users.find((u) => u.id === id)?.name ?? id
+  const isWordDoc = /\.(docx?)$/i.test(document.fileName || '')
 
   const handleDownload = () => {
     window.location.href = `/api/documents/${document.id}/download`
+  }
+
+  const handleConvertToPdf = async () => {
+    setConverting(true)
+    try {
+      const res = await fetch(`/api/documents/${document.id}/convert`, {
+        method: 'POST',
+        headers: { 'x-csrf-protection': '1' },
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error('Chuyển đổi Word → PDF thất bại', { description: data.error })
+        return
+      }
+      toast.success('Chuyển đổi Word → PDF thành công!', {
+        description: `Đã lưu bản PDF "${data.document?.fileName}" (${data.pageCount} trang).`,
+      })
+      if (data.document?.id) {
+        router.push(`/documents/${data.document.id}`)
+      } else {
+        router.refresh()
+      }
+    } catch {
+      toast.error('Lỗi kết nối khi chuyển đổi Word → PDF.')
+    } finally {
+      setConverting(false)
+    }
   }
 
   const handlePrint = () => {
@@ -90,6 +130,12 @@ export function DocumentDetailView({
 
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-2">
+          {isWordDoc && (
+            <Button size="sm" onClick={handleConvertToPdf} disabled={converting}>
+              <FileType2Icon data-icon="inline-start" />
+              {converting ? 'Đang chuyển đổi...' : 'Convert Word → PDF'}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -161,9 +207,36 @@ export function DocumentDetailView({
             </div>
             <Separator />
             <div className="grid grid-cols-2 gap-2">
-              <span className="text-muted-foreground">Thời hạn lưu trữ:</span>
-              <span className="font-medium">{formatDate(document.retentionUntil)}</span>
+              <span className="text-muted-foreground">Thời hạn lưu trữ (Luật HQ 2014):</span>
+              <span className="font-medium">
+                {formatDate(document.retentionUntil)} ({document.retentionYears || 5} năm)
+              </span>
             </div>
+            {(shipment.customsDeclNo || shipment.consigneeName) && (
+              <>
+                <Separator />
+                <div className="grid grid-cols-2 gap-2">
+                  <span className="text-muted-foreground">Mã tờ khai / Consignee:</span>
+                  <span className="font-mono font-medium">
+                    {shipment.customsDeclNo || '—'} {shipment.consigneeName ? `· ${shipment.consigneeName}` : ''}
+                  </span>
+                </div>
+              </>
+            )}
+            {document.checksumSha256 && (
+              <>
+                <Separator />
+                <div className="grid grid-cols-2 gap-2">
+                  <span className="text-muted-foreground flex items-center gap-1">
+                    <ShieldCheckIcon className="size-3.5 text-emerald-600" />
+                    SHA-256 Checksum:
+                  </span>
+                  <span className="font-mono text-xs text-muted-foreground truncate" title={document.checksumSha256}>
+                    {document.checksumSha256.slice(0, 24)}...
+                  </span>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -248,6 +321,37 @@ export function DocumentDetailView({
                     </div>
                   </div>
                   <span className="text-xs text-muted-foreground">{formatRelative(v.uploadedAt)}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Audit Log History */}
+      {auditLogs.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <HistoryIcon className="size-4 text-primary" />
+              Nhật ký truy xuất &amp; lưu vết thao tác ({auditLogs.length})
+            </CardTitle>
+            <CardDescription>Theo dõi chi tiết ai đã xem, tải xuống, chuyển đổi hoặc chia sẻ chứng từ</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="flex flex-col divide-y text-xs">
+              {auditLogs.map((log) => (
+                <li key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="font-medium">
+                      {AUDIT_ACTION_LABEL[log.action] || log.action}
+                    </Badge>
+                    <span className="font-medium text-foreground">{userName(log.userId)}</span>
+                    <Badge variant={log.status === 'SUCCESS' ? 'success' : 'destructive'} className="h-4 px-1.5 text-[10px]">
+                      {log.status}
+                    </Badge>
+                  </div>
+                  <span className="text-muted-foreground tabular-nums">{formatAuditTimestamp(log.at)}</span>
                 </li>
               ))}
             </ul>

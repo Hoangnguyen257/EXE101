@@ -45,7 +45,7 @@ export function AppHeader() {
         className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border bg-muted/50 px-3 text-sm text-muted-foreground transition-colors hover:bg-muted md:max-w-md"
       >
         <SearchIcon className="size-4 shrink-0" />
-        <span className="truncate">Tìm Job, Bill, khách hàng, nội dung PDF...</span>
+        <span className="truncate">Tìm Job, Bill, Tờ khai, MST, nội dung PDF/Word/Excel...</span>
         <Kbd className="ml-auto hidden sm:inline-flex">⌘K</Kbd>
       </button>
 

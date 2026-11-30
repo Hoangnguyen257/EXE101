@@ -9,22 +9,11 @@ import {
   validateRoute,
   generateShipmentRequirements,
   WizardStep1Schema,
+  DIRECTION_DEPARTMENT_CODES,
 } from '@/lib/validations/shipment-wizard'
+import { generateNextShipmentJobNo } from '@/lib/shipments/job-no'
 
 export const dynamic = 'force-dynamic'
-
-/**
- * Sinh mã Job chuẩn tự động theo mode và thời gian
- * Format: TML-SE2611-XXXX hoặc TML-AE2611-XXXX hoặc TML-RD2611-XXXX
- */
-function generateDefaultJobNo(mode: string): string {
-  const modePrefix = mode === 'air' ? 'AE' : mode === 'road' ? 'RD' : 'SE'
-  const date = new Date()
-  const year = String(date.getFullYear()).slice(-2)
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000)
-  return `TML-${modePrefix}${year}${month}-${randomSuffix}`
-}
 
 /**
  * GET: Lấy thông tin bản nháp hoặc nạp danh sách dữ liệu cho Wizard (Khách hàng, Phòng ban)
@@ -72,10 +61,21 @@ export async function GET(req: Request) {
     return NextResponse.json({ shipment })
   }
 
+  // Nếu chỉ yêu cầu sinh mã Job mới theo chuẩn TML_YYYY-MM_XXXX
+  if (searchParams.get('generateJobNo') === '1') {
+    const suggestedJobNo = await generateNextShipmentJobNo(sessionUser.orgId)
+    return NextResponse.json({ suggestedJobNo })
+  }
+
   // Nếu không truyền id, trả về metadata hỗ trợ khởi tạo wizard
+  const orgDepartments = await prisma.department.findMany({
+    where: { orgId: sessionUser.orgId, isActive: true },
+    select: { id: true, name: true, code: true },
+    orderBy: { name: 'asc' },
+  })
   const allowedDeptIds =
     sessionUser.role === 'ADMIN'
-      ? (await prisma.department.findMany({ select: { id: true, name: true, code: true } }))
+      ? orgDepartments
       : sessionUser.departments.map((d) => ({ id: d.id, name: d.name, code: d.code }))
 
   const customers = await prisma.customer.findMany({
@@ -86,8 +86,9 @@ export async function GET(req: Request) {
 
   return NextResponse.json({
     allowedDepartments: allowedDeptIds,
+    allDepartments: orgDepartments,
     customers,
-    suggestedJobNo: generateDefaultJobNo('sea'),
+    suggestedJobNo: await generateNextShipmentJobNo(sessionUser.orgId),
   })
 }
 
@@ -125,7 +126,8 @@ export async function POST(req: Request) {
       // Bước 1
       jobNo: rawJobNo,
       departmentId,
-      mode = 'sea',
+      direction = 'export',
+      mode: rawMode = 'sea',
       origin,
       destination,
       // Bước 2
@@ -135,6 +137,9 @@ export async function POST(req: Request) {
       blNo,
       etd,
       eta,
+      customsDeclNo,
+      consigneeName,
+      shipperName,
       carrier,
       vessel,
       voyage,
@@ -143,16 +148,19 @@ export async function POST(req: Request) {
       notes,
     } = body
 
-    const jobNo = (rawJobNo || generateDefaultJobNo(mode)).trim()
+    const mode = rawMode === 'road' ? 'multimodal' : rawMode
+    const normalizedDirection: 'export' | 'import' = direction === 'import' ? 'import' : 'export'
+    const jobNo = rawJobNo?.trim() || (await generateNextShipmentJobNo(sessionUser.orgId))
 
     // =========================================================================
-    // XỬ LÝ BƯỚC 1: KHỞI TẠO LÔ HÀNG (JobNo, Department, Mode, Origin, Destination)
+    // XỬ LÝ BƯỚC 1: KHỞI TẠO LÔ HÀNG (JobNo, Direction, Department, Mode, Origin, Destination)
     // =========================================================================
     if (step === 1 || !shipmentId) {
       if (!isDraftSave) {
         const step1Parsed = WizardStep1Schema.safeParse({
           jobNo,
           departmentId,
+          direction: normalizedDirection,
           mode,
           origin,
           destination,
@@ -195,16 +203,22 @@ export async function POST(req: Request) {
         }
       }
 
+      const collabCodes = DIRECTION_DEPARTMENT_CODES[normalizedDirection]
+
       let shipment
       if (shipmentId) {
+        const existingRec = await prisma.shipment.findUnique({ where: { id: shipmentId }, select: { extra: true } })
+        const prevExtra = (existingRec?.extra as Record<string, any>) || {}
         shipment = await prisma.shipment.update({
           where: { id: shipmentId },
           data: {
             jobNo,
             departmentId: departmentId || undefined,
+            direction: normalizedDirection,
             mode,
             origin: origin?.trim() || null,
             destination: destination?.trim() || null,
+            extra: { ...prevExtra, collaboratingDeptCodes: collabCodes },
             draftStep: Math.max(1, isDraftSave ? 1 : 2),
           },
         })
@@ -214,9 +228,11 @@ export async function POST(req: Request) {
             orgId: sessionUser.orgId,
             jobNo,
             departmentId: departmentId || sessionUser.departments[0]?.id || null,
+            direction: normalizedDirection,
             mode,
             origin: origin?.trim() || null,
             destination: destination?.trim() || null,
+            extra: { collaboratingDeptCodes: collabCodes },
             ownerId: sessionUser.id,
             status: 'draft',
             draftStep: isDraftSave ? 1 : 2,
@@ -337,7 +353,9 @@ export async function POST(req: Request) {
       }
 
       // Metadata mở rộng (carrier, vessel, voyage, containerNo, incoterms, notes)
+      const prevExtra = (currentShipment.extra as Record<string, any>) || {}
       const extraData = {
+        ...prevExtra,
         carrier: carrier ? carrier.trim() : null,
         vessel: vessel ? vessel.trim() : null,
         voyage: voyage ? voyage.trim() : null,
@@ -350,7 +368,8 @@ export async function POST(req: Request) {
       const checklistTypes = generateShipmentRequirements(
         (currentShipment.mode as any) || 'sea',
         currentShipment.origin || '',
-        currentShipment.destination || ''
+        currentShipment.destination || '',
+        (currentShipment.direction as 'export' | 'import') || undefined
       )
 
       // Thực hiện trong một transaction nguyên tử (Atomic) với timeout bảo vệ 15s
@@ -364,6 +383,9 @@ export async function POST(req: Request) {
               blNo: blNo ? blNo.trim() : null,
               etd: etd ? etd.trim() : null,
               eta: eta ? eta.trim() : null,
+              customsDeclNo: customsDeclNo ? customsDeclNo.trim() : null,
+              consigneeName: consigneeName ? consigneeName.trim() : null,
+              shipperName: shipperName ? shipperName.trim() : null,
               goodsDesc: normalizedGoods.length > 0 ? normalizedGoods[0].description : currentShipment.goodsDesc,
               extra: extraData,
               draftStep: isDraftSave ? 2 : 3, // Nếu đạt chuẩn thì mở bước 3

@@ -23,7 +23,16 @@ if (!fs.existsSync(VAULT_DIR)) {
   } catch {}
 }
 
-export const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png']
+export const ALLOWED_EXTENSIONS = [
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.jpg',
+  '.jpeg',
+  '.png',
+]
 export const MAX_FILE_SIZE = 25 * 1024 * 1024 // 25MB
 
 /**
@@ -50,16 +59,24 @@ export interface FileValidationResult {
 
 /**
  * Kiểm tra chữ ký số nhị phân (Magic Bytes) để xác thực định dạng file thực tế
+ * Hỗ trợ: PDF, PNG, JPEG, Word (.doc/.docx), Excel (.xls/.xlsx)
  */
-export function validateFileMagicBytes(buffer: Buffer, declaredMimeType?: string): FileValidationResult {
+export function validateFileMagicBytes(
+  buffer: Buffer,
+  declaredMimeType?: string,
+  fileName?: string
+): FileValidationResult {
   if (buffer.length < 4) {
     return { isValid: false, error: 'Tập tin rỗng hoặc kích thước quá nhỏ' }
   }
 
+  const ext = fileName ? path.extname(fileName).toLowerCase() : ''
+  const mimeLower = (declaredMimeType || '').toLowerCase()
+
   // 1. PDF: %PDF- (0x25 0x50 0x44 0x46)
   if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
     const validPdfMimes = ['application/pdf', 'application/x-pdf', 'application/octet-stream', 'binary/octet-stream']
-    if (declaredMimeType && !validPdfMimes.includes(declaredMimeType.toLowerCase())) {
+    if (declaredMimeType && !validPdfMimes.includes(mimeLower)) {
       return { isValid: false, error: 'Nội dung thực tế (PDF) không khớp loại MIME khai báo' }
     }
     return { isValid: true, mimeType: 'application/pdf' }
@@ -68,7 +85,7 @@ export function validateFileMagicBytes(buffer: Buffer, declaredMimeType?: string
   // 2. PNG: 0x89 0x50 0x4E 0x47 (‰PNG)
   if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
     const validPngMimes = ['image/png', 'application/octet-stream', 'binary/octet-stream']
-    if (declaredMimeType && !validPngMimes.includes(declaredMimeType.toLowerCase())) {
+    if (declaredMimeType && !validPngMimes.includes(mimeLower)) {
       return { isValid: false, error: 'Nội dung thực tế (PNG) không khớp loại MIME khai báo' }
     }
     return { isValid: true, mimeType: 'image/png' }
@@ -77,10 +94,68 @@ export function validateFileMagicBytes(buffer: Buffer, declaredMimeType?: string
   // 3. JPEG/JPG: 0xFF 0xD8 0xFF
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     const validJpgMimes = ['image/jpeg', 'image/jpg', 'image/pjpeg', 'application/octet-stream', 'binary/octet-stream']
-    if (declaredMimeType && !validJpgMimes.includes(declaredMimeType.toLowerCase())) {
+    if (declaredMimeType && !validJpgMimes.includes(mimeLower)) {
       return { isValid: false, error: 'Nội dung thực tế (JPEG) không khớp loại MIME khai báo' }
     }
     return { isValid: true, mimeType: 'image/jpeg' }
+  }
+
+  // 4. ZIP-based Office Open XML (.docx, .xlsx): PK\x03\x04 hoặc PK\x05\x06
+  const isZip =
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    ((buffer[2] === 0x03 && buffer[3] === 0x04) || (buffer[2] === 0x05 && buffer[3] === 0x06))
+
+  if (isZip) {
+    const sampleLatin = buffer.toString('latin1', 0, Math.min(buffer.length, 65536))
+    const looksLikeDocx =
+      ext === '.docx' ||
+      mimeLower.includes('wordprocessingml') ||
+      sampleLatin.includes('word/')
+    const looksLikeXlsx =
+      ext === '.xlsx' ||
+      mimeLower.includes('spreadsheetml') ||
+      sampleLatin.includes('xl/')
+
+    if (looksLikeDocx && ext !== '.xlsx') {
+      return {
+        isValid: true,
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }
+    }
+    if (looksLikeXlsx && ext !== '.docx') {
+      return {
+        isValid: true,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }
+    }
+  }
+
+  // 5. OLE2 Compound Binary (.doc, .xls): D0 CF 11 E0 A1 B1 1A E1
+  const isOle2 =
+    buffer.length >= 8 &&
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0 &&
+    buffer[4] === 0xa1 &&
+    buffer[5] === 0xb1 &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0xe1
+
+  if (isOle2) {
+    if (ext === '.xls' || mimeLower.includes('ms-excel')) {
+      return { isValid: true, mimeType: 'application/vnd.ms-excel' }
+    }
+    if (ext === '.doc' || mimeLower.includes('msword') || !ext) {
+      return { isValid: true, mimeType: 'application/msword' }
+    }
+  }
+
+  // 6. RTF-wrapped .doc (thường gặp khi xuất .doc từ phần mềm kế toán/hải quan)
+  const headerAscii = buffer.toString('ascii', 0, Math.min(buffer.length, 16))
+  if (ext === '.doc' && headerAscii.startsWith('{\\rtf')) {
+    return { isValid: true, mimeType: 'application/msword' }
   }
 
   return { isValid: false, error: 'Định dạng tập tin không được hỗ trợ hoặc bị giả mạo' }
@@ -99,6 +174,14 @@ export function validateFileSignature(buffer: Buffer, ext: string): boolean {
   }
   if (normExt === '.jpg' || normExt === '.jpeg') {
     return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+  }
+  if (normExt === '.docx' || normExt === '.xlsx') {
+    return buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b
+  }
+  if (normExt === '.doc' || normExt === '.xls') {
+    const isOle2 = buffer.length >= 8 && buffer[0] === 0xd0 && buffer[1] === 0xcf && buffer[2] === 0x11 && buffer[3] === 0xe0
+    const isRtf = normExt === '.doc' && buffer.toString('ascii', 0, 5) === '{\\rtf'
+    return isOle2 || isRtf
   }
   return false
 }
@@ -136,14 +219,14 @@ export function validateComprehensiveUpload(
   if (!ALLOWED_EXTENSIONS.includes(ext)) {
     return {
       isValid: false,
-      error: `Phần mở rộng ${ext} không được hỗ trợ. Chỉ chấp nhận .pdf, .jpg, .jpeg, .png`,
+      error: `Phần mở rộng ${ext} không được hỗ trợ. Chỉ chấp nhận PDF, Word (.doc/.docx), Excel (.xls/.xlsx) và ảnh (.jpg/.jpeg/.png).`,
       checksum,
       safeFileName,
     }
   }
 
   // 3. Kiểm tra Magic Bytes nhị phân
-  const magicResult = validateFileMagicBytes(buffer, declaredMimeType)
+  const magicResult = validateFileMagicBytes(buffer, declaredMimeType, safeFileName)
   if (!magicResult.isValid || !magicResult.mimeType) {
     return {
       isValid: false,

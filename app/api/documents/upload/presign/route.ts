@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     const ext = path.extname(fileName).toLowerCase()
     if (!ALLOWED_EXTENSIONS.includes(ext)) {
       return NextResponse.json(
-        { error: `Định dạng ${ext} không được hỗ trợ. Chỉ chấp nhận .pdf, .jpg, .jpeg, .png` },
+        { error: `Định dạng ${ext} không được hỗ trợ. Chỉ chấp nhận PDF, Word (.doc/.docx), Excel (.xls/.xlsx) và ảnh (.jpg/.jpeg/.png)` },
         { status: 400 }
       )
     }

@@ -44,9 +44,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <TransitionProvider>
         <SidebarProvider defaultOpen={sidebarOpen}>
           <AppSidebar alertCount={alertCount} />
-          <SidebarInset className="bg-[#F5F8FC] dark:bg-[#040b17] min-h-screen transition-colors duration-500">
+          <SidebarInset className="bg-[#F5F8FC] dark:bg-[#040b17] min-h-screen">
             <AppHeader />
-            <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 p-4 md:p-6">{children}</div>
+            <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-6 p-4 md:p-6 lg:px-8">{children}</div>
           </SidebarInset>
         </SidebarProvider>
       </TransitionProvider>

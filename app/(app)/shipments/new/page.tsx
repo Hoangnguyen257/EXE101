@@ -5,6 +5,7 @@ import { getSessionUser } from '@/lib/auth/auth-service'
 import { PermissionService } from '@/lib/auth/permission-service'
 import { AccessDenied } from '@/components/app/access-denied'
 import { ShipmentWizardView } from '@/components/shipments/shipment-wizard-view'
+import { generateNextShipmentJobNo } from '@/lib/shipments/job-no'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,25 +38,28 @@ export default async function NewShipmentPage({
 
   const { id: shipmentId } = await searchParams
 
-  // Lấy danh sách phòng ban mà người dùng được phép phụ trách
+  // Lấy danh sách phòng ban mà người dùng được phép phụ trách + danh mục phòng ban phối hợp
+  const [orgDepartments, customers] = await Promise.all([
+    prisma.department.findMany({
+      where: { orgId: sessionUser.orgId, isActive: true },
+      select: { id: true, name: true, code: true },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.customer.findMany({
+      where: { orgId: sessionUser.orgId },
+      select: { id: true, name: true, shortName: true, taxCode: true },
+      orderBy: { name: 'asc' },
+    }),
+  ])
+
   const allowedDepartments =
     sessionUser.role === 'ADMIN'
-      ? (await prisma.department.findMany({
-          select: { id: true, name: true, code: true },
-          orderBy: { name: 'asc' },
-        }))
+      ? orgDepartments
       : sessionUser.departments.map((d) => ({
           id: d.id,
           name: d.name,
           code: d.code,
         }))
-
-  // Lấy danh sách khách hàng doanh nghiệp trong tổ chức
-  const customers = await prisma.customer.findMany({
-    where: { orgId: sessionUser.orgId },
-    select: { id: true, name: true, shortName: true, taxCode: true },
-    orderBy: { name: 'asc' },
-  })
 
   // Nếu có id bản nháp truyền vào qua URL
   let initialShipment: any = null
@@ -74,16 +78,13 @@ export default async function NewShipmentPage({
     })
   }
 
-  // Sinh mã Job gợi ý
-  const date = new Date()
-  const year = String(date.getFullYear()).slice(-2)
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const rand = Math.floor(1000 + Math.random() * 9000)
-  const suggestedJobNo = `TML-SE${year}${month}-${rand}`
+  // Sinh mã Job gợi ý chuẩn TML_NĂM-THÁNG_ID(4 số)
+  const suggestedJobNo = await generateNextShipmentJobNo(sessionUser.orgId)
 
   return (
     <ShipmentWizardView
       allowedDepartments={allowedDepartments}
+      allDepartments={orgDepartments}
       customers={customers}
       suggestedJobNo={suggestedJobNo}
       initialShipment={initialShipment}

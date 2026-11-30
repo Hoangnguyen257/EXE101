@@ -419,7 +419,7 @@ async function main() {
     { id: 's5', jobNo: 'TML-SE2610-0133', blNo: 'COSU6421887310', customerId: 'c3', mode: 'sea', origin: 'Quy Nhơn, VN', destination: 'Long Beach, US', etd: '2026-10-05', eta: '2026-10-29', status: 'customs', ownerId: 'u4', deptCode: 'EXP', goodsDesc: 'WOODEN DINING FURNITURE (BÀN GHẾ GỖ), HS 9403.60' },
     { id: 's6', jobNo: 'TML-SE2610-0151', blNo: 'EGLV143650021', customerId: 'c4', mode: 'sea', origin: 'Cát Lái, VN', destination: 'Hamburg, DE', etd: '2026-10-22', eta: '2026-11-26', status: 'booking', ownerId: 'u3', deptCode: 'EXP', goodsDesc: 'ROBUSTA COFFEE BEANS GRADE 1 (CÀ PHÊ NHÂN), HS 0901.11' },
     { id: 's7', jobNo: 'TML-SI2610-0091', blNo: 'CMDUSHA1937220', customerId: 'c6', mode: 'sea', origin: 'Thượng Hải, CN', destination: 'Cát Lái, VN', etd: '2026-10-09', eta: '2026-10-16', status: 'customs', ownerId: 'u8', deptCode: 'IMP', goodsDesc: 'LEATHER FOOTWEAR (GIÀY DA), HS 6403.99' },
-    { id: 's8', jobNo: 'TML-RD2610-0012', blNo: 'CMR-LS-2610-12', customerId: 'c2', mode: 'road', origin: 'Hà Nội, VN', destination: 'Bằng Tường, CN', etd: '2026-10-15', eta: '2026-10-17', status: 'delivered', ownerId: 'u5', deptCode: 'EXP', goodsDesc: 'COTTON T-SHIRTS AND KNITWEAR (ÁO THUN COTTON), HS 6109.10' },
+    { id: 's8', jobNo: 'TML-MM2610-0012', blNo: 'CMR-LS-2610-12', customerId: 'c2', mode: 'multimodal', origin: 'Hà Nội, VN', destination: 'Bằng Tường, CN', etd: '2026-10-15', eta: '2026-10-17', status: 'delivered', ownerId: 'u5', deptCode: 'EXP', goodsDesc: 'COTTON T-SHIRTS AND KNITWEAR (ÁO THUN COTTON), HS 6109.10' },
     { id: 's9', jobNo: 'TML-SE2609-0118', blNo: 'HLCUSGN2609377', customerId: 'c1', mode: 'sea', origin: 'Cát Lái, VN', destination: 'Tokyo, JP', etd: '2026-09-20', eta: '2026-09-30', status: 'closed', ownerId: 'u4', deptCode: 'EXP', goodsDesc: 'FROZEN PANGASIUS FILLET (CÁ TRA PHI LÊ ĐÔNG LẠNH), HS 0304.62' },
     { id: 's10', jobNo: 'TML-SE2609-0109', blNo: 'MAEU262097745', customerId: 'c3', mode: 'sea', origin: 'Cái Mép, VN', destination: 'Sydney, AU', etd: '2026-09-14', eta: '2026-10-02', status: 'closed', ownerId: 'u3', deptCode: 'EXP', goodsDesc: 'WOODEN DINING FURNITURE (BÀN GHẾ GỖ), HS 9403.60' },
     { id: 's11', jobNo: 'TML-AI2610-0019', blNo: '160-88231045', customerId: 'c6', mode: 'air', origin: 'Frankfurt, DE', destination: 'Tân Sơn Nhất, VN', etd: '2026-10-18', eta: '2026-10-20', status: 'arrived', ownerId: 'u8', deptCode: 'IMP', goodsDesc: 'LEATHER FOOTWEAR (GIÀY DA), HS 6403.99' },
@@ -430,13 +430,17 @@ async function main() {
 
   for (const s of shipments) {
     const isExport = s.origin.toUpperCase().includes('VN')
+    const direction = isExport ? 'export' : 'import'
     const reqDocTypes = isExport
       ? ['BL', 'BOOKING', 'PACKING_LIST', 'CO', 'CUSTOMS', 'INVOICE']
-      : ['ARRIVAL_NOTICE', 'DELIVERY_ORDER', 'PACKING_LIST', 'CO', 'CUSTOMS', 'INVOICE', 'BL']
+      : ['DELIVERY_ORDER', 'PACKING_LIST', 'CO', 'CUSTOMS', 'INVOICE', 'BL']
 
     const createdShipment = await prisma.shipment.upsert({
       where: { id: s.id },
-      update: {},
+      update: {
+        mode: s.mode,
+        direction,
+      },
       create: {
         id: s.id,
         orgId: org.id,
@@ -444,6 +448,7 @@ async function main() {
         blNo: s.blNo,
         customerId: s.customerId,
         departmentId: deptMap[s.deptCode],
+        direction,
         mode: s.mode,
         origin: s.origin,
         destination: s.destination,
@@ -616,6 +621,9 @@ async function main() {
       update: {
         departmentId: docDeptId,
         fileSizeBytes: validPdfBuffer.length,
+        mimeType: 'application/pdf',
+        checksumSha256: validChecksum,
+        retentionYears: 5,
       },
       create: {
         id: doc.id,
@@ -626,10 +634,13 @@ async function main() {
         type: doc.type,
         title: doc.title,
         fileName: doc.fileName,
+        mimeType: 'application/pdf',
         fileSizeBytes: validPdfBuffer.length,
+        checksumSha256: validChecksum,
         storageKey: storageKey,
         pages: doc.pages,
         docDate: doc.docDate,
+        retentionYears: 5,
         retentionUntil: '2031-10-19',
         createdBy: doc.createdBy,
         updatedBy: doc.createdBy,

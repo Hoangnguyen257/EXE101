@@ -141,6 +141,10 @@ export class LocalStorageProvider implements StorageProvider {
     const ext = path.extname(filePath).toLowerCase()
     let mimeType = 'application/octet-stream'
     if (ext === '.pdf') mimeType = 'application/pdf'
+    else if (ext === '.docx') mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    else if (ext === '.doc') mimeType = 'application/msword'
+    else if (ext === '.xlsx') mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    else if (ext === '.xls') mimeType = 'application/vnd.ms-excel'
     else if (ext === '.jpg' || ext === '.jpeg') mimeType = 'image/jpeg'
     else if (ext === '.png') mimeType = 'image/png'
 

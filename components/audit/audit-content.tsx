@@ -241,15 +241,15 @@ export function AuditContent({ logs: initialLogs, users }: { logs: any[]; users:
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto rounded-md border">
-            <Table>
-              <TableHeader>
+            <Table className="min-w-[980px]">
+              <TableHeader className="bg-muted/30">
                 <TableRow>
-                  <TableHead className="w-48">Tác nhân / Người dùng</TableHead>
-                  <TableHead className="w-28">Hành động</TableHead>
-                  <TableHead>Đối tượng liên quan</TableHead>
-                  <TableHead className="hidden md:table-cell w-36">Thiết bị</TableHead>
-                  <TableHead className="hidden lg:table-cell w-28">IP</TableHead>
-                  <TableHead className="w-52">Thời gian (Giờ Việt Nam)</TableHead>
+                  <TableHead className="min-w-[190px]">Tác nhân / Người dùng</TableHead>
+                  <TableHead className="min-w-[130px]">Hành động</TableHead>
+                  <TableHead className="min-w-[260px]">Đối tượng liên quan</TableHead>
+                  <TableHead className="min-w-[160px]">Thiết bị</TableHead>
+                  <TableHead className="min-w-[120px]">IP</TableHead>
+                  <TableHead className="min-w-[210px]">Thời gian (Giờ Việt Nam)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -311,13 +311,13 @@ export function AuditContent({ logs: initialLogs, users }: { logs: any[]; users:
                             {log.resourceLink ? (
                               <Link
                                 href={log.resourceLink}
-                                className="font-medium text-sm text-primary hover:underline flex items-center gap-1 truncate max-w-xs sm:max-w-md"
+                                className="font-medium text-sm text-primary hover:underline flex items-center gap-1"
                               >
                                 {log.resourceName || log.documentId}
                                 <ExternalLinkIcon className="size-3 shrink-0 opacity-60" />
                               </Link>
                             ) : (
-                              <span className="text-sm font-medium text-foreground truncate max-w-xs sm:max-w-md">
+                              <span className="text-sm font-medium text-foreground">
                                 {log.resourceName || log.documentId}
                               </span>
                             )}
@@ -325,12 +325,12 @@ export function AuditContent({ logs: initialLogs, users }: { logs: any[]; users:
                         </TableCell>
 
                         {/* CỘT THIẾT BỊ */}
-                        <TableCell className="hidden md:table-cell text-xs text-muted-foreground truncate max-w-36">
+                        <TableCell className="text-xs text-muted-foreground">
                           {log.device}
                         </TableCell>
 
                         {/* CỘT IP */}
-                        <TableCell className="hidden lg:table-cell font-mono text-xs text-muted-foreground">
+                        <TableCell className="font-mono text-xs text-muted-foreground">
                           {log.ip}
                         </TableCell>
 
