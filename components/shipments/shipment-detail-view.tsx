@@ -6,7 +6,7 @@ import {
   ArrowLeftIcon,
   ShipIcon,
   PlaneIcon,
-  TruckIcon,
+  LayersIcon,
   UploadIcon,
   CameraIcon,
   CheckCircle2Icon,
@@ -52,10 +52,11 @@ import { formatDate, formatRelative, AUDIT_ACTION_LABEL, SHIPMENT_STATUS_LABEL }
 import type { ShipmentWithProgress } from '@/lib/data'
 import type { Activity, Customer, DocumentFile, User } from '@/lib/types'
 
-const MODE_CONFIG = {
-  sea: { label: 'Đường biển (Sea)', icon: ShipIcon, color: 'text-blue-500' },
-  air: { label: 'Đường hàng không (Air)', icon: PlaneIcon, color: 'text-sky-500' },
-  road: { label: 'Đường bộ (Road)', icon: TruckIcon, color: 'text-amber-500' },
+const MODE_CONFIG: Record<string, { label: string; icon: typeof ShipIcon; color: string }> = {
+  sea: { label: 'Sea (Đường biển)', icon: ShipIcon, color: 'text-blue-500' },
+  air: { label: 'Air (Hàng không)', icon: PlaneIcon, color: 'text-sky-500' },
+  multimodal: { label: 'Multimodal Transport', icon: LayersIcon, color: 'text-amber-500' },
+  road: { label: 'Multimodal Transport', icon: LayersIcon, color: 'text-amber-500' },
 }
 
 export interface ShipmentParticipantItem {
@@ -293,6 +294,20 @@ export function ShipmentDetailView({
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Số Vận đơn (B/L):</span>
                 <span className="font-mono font-medium">{shipment.blNo || 'Chưa cập nhật'}</span>
+              </div>
+              <Separator />
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Mã tờ khai Hải quan:</span>
+                <span className="font-mono font-medium">{shipment.customsDeclNo || 'Chưa cập nhật'}</span>
+              </div>
+              <Separator />
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Consignee / Shipper:</span>
+                <span className="font-medium text-right">
+                  {shipment.consigneeName || shipment.shipperName
+                    ? `${shipment.consigneeName || '—'} / ${shipment.shipperName || '—'}`
+                    : 'Chưa cập nhật'}
+                </span>
               </div>
               <Separator />
               <div className="flex items-start justify-between gap-4">

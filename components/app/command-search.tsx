@@ -21,10 +21,10 @@ import type { SavedDocument } from '@/lib/storage'
 
 const SCOPES: { value: SearchScope; label: string }[] = [
   { value: 'all', label: 'Tất cả' },
-  { value: 'job', label: 'Số Job' },
+  { value: 'job', label: 'Số Job / Tờ khai' },
   { value: 'bill', label: 'Số Bill' },
-  { value: 'customer', label: 'Khách hàng' },
-  { value: 'content', label: 'Nội dung PDF (OCR)' },
+  { value: 'customer', label: 'Khách hàng / MST' },
+  { value: 'content', label: 'Nội dung OCR (PDF/Word/Excel)' },
 ]
 
 const MATCH_LABEL: Record<SearchScope, string> = {

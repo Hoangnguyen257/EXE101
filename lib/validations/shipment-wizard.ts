@@ -102,13 +102,43 @@ export function validateRoute(origin?: string | null, destination?: string | nul
 }
 
 /**
+ * Chuẩn hóa định dạng mã hồ sơ lô hàng: TML_NĂM-THÁNG_ID(4 số)
+ * Ví dụ: TML_2026-12_0001
+ */
+export function formatShipmentJobNo(date: Date, sequenceId: number): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const seq = String(Math.max(1, sequenceId)).padStart(4, '0')
+  return `TML_${year}-${month}_${seq}`
+}
+
+/**
+ * Phân luồng phòng ban phụ trách theo chiều hàng hóa:
+ * - Hàng xuất (export): Phòng Hàng xuất (EXP) + Phòng Chứng từ (DOC) + Phòng Kinh doanh (SALES)
+ * - Hàng nhập (import): Phòng Hàng nhập (IMP) + Phòng Chứng từ (DOC) + Phòng Kinh doanh (SALES)
+ */
+export const DIRECTION_DEPARTMENT_CODES: Record<'export' | 'import', string[]> = {
+  export: ['EXP', 'DOC', 'SALES'],
+  import: ['IMP', 'DOC', 'SALES'],
+}
+
+/**
  * Sinh danh mục Checklist yêu cầu theo Tuyến đường và Phương thức vận chuyển
  */
-export function generateShipmentRequirements(mode: 'sea' | 'air' | 'road', origin: string, destination: string): DocType[] {
+export function generateShipmentRequirements(
+  mode: 'sea' | 'air' | 'multimodal' | 'road',
+  origin: string,
+  destination: string,
+  direction?: 'export' | 'import'
+): DocType[] {
   const originStr = (origin || '').toUpperCase()
   const destStr = (destination || '').toUpperCase()
-  const isExport = originStr.includes('VN') || originStr.includes('VIETNAM') || originStr.includes('VNM')
-  const isImport = destStr.includes('VN') || destStr.includes('VIETNAM') || destStr.includes('VNM')
+  const isExport = direction
+    ? direction === 'export'
+    : originStr.includes('VN') || originStr.includes('VIETNAM') || originStr.includes('VNM')
+  const isImport = direction
+    ? direction === 'import'
+    : destStr.includes('VN') || destStr.includes('VIETNAM') || destStr.includes('VNM')
   const isInternational = !isExport || !isImport // có xuất hoặc nhập quốc tế
 
   let checklist: DocType[] = []
@@ -117,8 +147,10 @@ export function generateShipmentRequirements(mode: 'sea' | 'air' | 'road', origi
     checklist = isExport
       ? ['BL', 'BOOKING', 'PACKING_LIST', 'CUSTOMS', 'INVOICE']
       : ['PACKING_LIST', 'CUSTOMS', 'INVOICE', 'BL']
-  } else if (mode === 'road') {
-    checklist = ['BL', 'PACKING_LIST', 'CUSTOMS', 'INVOICE', 'DELIVERY_ORDER']
+  } else if (mode === 'multimodal' || mode === 'road') {
+    checklist = isExport
+      ? ['BL', 'BOOKING', 'PACKING_LIST', 'CUSTOMS', 'INVOICE']
+      : ['BL', 'PACKING_LIST', 'CUSTOMS', 'INVOICE', 'DELIVERY_ORDER']
   } else {
     // Mode sea
     checklist = isExport
@@ -146,7 +178,8 @@ export const ShipmentGoodsItemSchema = z.object({
 export const WizardStep1Schema = z.object({
   jobNo: z.string().min(3, 'Mã Job phải có tối thiểu 3 ký tự').max(50, 'Mã Job tối đa 50 ký tự'),
   departmentId: z.string().min(1, 'Vui lòng chọn phòng ban phụ trách'),
-  mode: z.enum(['sea', 'air', 'road']).default('sea'),
+  direction: z.enum(['export', 'import']).default('export'),
+  mode: z.enum(['sea', 'air', 'multimodal']).default('sea'),
   origin: z.string().min(1, 'Điểm đi (Origin) không được để trống'),
   destination: z.string().min(1, 'Điểm đến (Destination) không được để trống'),
 }).refine((data) => data.origin.trim().toLowerCase() !== data.destination.trim().toLowerCase(), {
@@ -162,6 +195,9 @@ export const WizardStep2Schema = z.object({
   blNo: z.string().optional().nullable(),
   etd: z.string().optional().nullable(),
   eta: z.string().optional().nullable(),
+  customsDeclNo: z.string().optional().nullable(),
+  consigneeName: z.string().optional().nullable(),
+  shipperName: z.string().optional().nullable(),
   carrier: z.string().optional().nullable(),
   vessel: z.string().optional().nullable(),
   voyage: z.string().optional().nullable(),

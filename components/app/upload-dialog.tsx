@@ -53,6 +53,9 @@ const TYPE_RULES: { type: DocType; pattern: RegExp; confidence: number }[] = [
   { type: 'BOOKING', pattern: /(booking|bkg|bk)([^a-z]|$)/i, confidence: 88 },
   { type: 'CUSTOMS', pattern: /(customs|to[-_ ]?khai|tkhq|tk|declaration)([^a-z]|$)/i, confidence: 87 },
   { type: 'CO', pattern: /(^|[^a-z])(c[-_ ]?o|origin|form[-_ ]?e)([^a-z]|$)/i, confidence: 85 },
+  { type: 'CONTRACT', pattern: /(contract|hop[-_ ]?dong|hdnt)([^a-z]|$)/i, confidence: 85 },
+  { type: 'LOA', pattern: /(^|[^a-z])loa([^a-z]|$)/i, confidence: 84 },
+  { type: 'POA', pattern: /(^|[^a-z])poa([^a-z]|$)/i, confidence: 84 },
 ]
 
 export function suggestDocType(fileName: string): { type: DocType; confidence: number } {
@@ -108,7 +111,9 @@ export function UploadDialog({
   const [files, setFiles] = useState<PendingFile[]>([])
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [docDate, setDocDate] = useState('2026-10-19')
+  const [convertWordToPdf, setConvertWordToPdf] = useState(false)
+  const [retentionYears, setRetentionYears] = useState('5')
+  const [docDate, setDocDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [selectedShipmentId, setSelectedShipmentId] = useState(preset?.shipmentId ?? '')
 
   useEffect(() => {
@@ -186,6 +191,10 @@ export function UploadDialog({
         formData.set('shipmentId', selectedShipmentId)
         formData.set('docDate', docDate)
         formData.set('docType', item.type)
+        formData.set('retentionYears', retentionYears)
+        if (convertWordToPdf && /\.(docx?)$/i.test(item.name)) {
+          formData.set('convertToPdf', 'true')
+        }
         if (item.customTypeName) {
           formData.set('customTypeName', item.customTypeName)
         }
@@ -281,6 +290,33 @@ export function UploadDialog({
               <FieldLabel htmlFor="upload-date">Ngày chứng từ</FieldLabel>
               <Input id="upload-date" type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} />
             </Field>
+
+            <Field className="sm:col-span-1">
+              <FieldLabel htmlFor="upload-retention">Lưu trữ (Luật Hải quan 2014)</FieldLabel>
+              <Select value={retentionYears} onValueChange={(v) => v && setRetentionYears(v)}>
+                <SelectTrigger id="upload-retention" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="5">5 năm (Chứng từ Hải quan / B/L)</SelectItem>
+                  <SelectItem value="4">4 năm</SelectItem>
+                  <SelectItem value="3">3 năm</SelectItem>
+                  <SelectItem value="2">2 năm (Tối thiểu)</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+
+            <Field className="sm:col-span-1 flex justify-end">
+              <label className="flex items-center gap-2 text-xs cursor-pointer rounded-md border bg-background px-3 py-2">
+                <input
+                  type="checkbox"
+                  checked={convertWordToPdf}
+                  onChange={(e) => setConvertWordToPdf(e.target.checked)}
+                  className="rounded border-slate-300 text-primary"
+                />
+                <span>Convert Word (.doc/.docx) → PDF</span>
+              </label>
+            </Field>
           </FieldGroup>
 
           {/* DROPZONE: CHỈ NHẬN PDF, JPG, PNG TỐI ĐA 25MB */}
@@ -310,13 +346,13 @@ export function UploadDialog({
             <p className="font-medium text-sm">
               {dragging ? 'Thả file vào đây' : 'Kéo thả file vào đây hoặc bấm để chọn'}
             </p>
-            <p className="text-xs text-muted-foreground">PDF, JPG, PNG · tối đa 25 MB mỗi file</p>
+            <p className="text-xs text-muted-foreground">PDF, Word (.doc/.docx), Excel (.xls/.xlsx), JPG, PNG · tối đa 25 MB</p>
           </button>
           <input
             ref={inputRef}
             type="file"
             multiple
-            accept=".pdf,.jpg,.jpeg,.png"
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
             className="sr-only"
             onChange={(e) => {
               addFiles(Array.from(e.target.files ?? []))

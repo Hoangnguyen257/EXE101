@@ -18,12 +18,21 @@ import {
 import {
   ALLOWED_EXTENSIONS,
   MAX_FILE_SIZE,
+  calculateChecksum,
   sanitizeFileName,
   validateComprehensiveUpload,
 } from '@/lib/storage/document-storage'
 import { getStorageProvider, generateStorageKey } from '@/lib/storage/storage-provider'
+import { convertWordBufferToPdf } from '@/lib/documents/word-to-pdf'
 
 export const dynamic = 'force-dynamic'
+
+function computeRetentionUntil(docDate: string, retentionYears: number): string {
+  const base = new Date(docDate)
+  const d = isNaN(base.getTime()) ? new Date() : base
+  d.setFullYear(d.getFullYear() + retentionYears)
+  return d.toISOString().slice(0, 10)
+}
 
 export async function POST(req: Request) {
   const csrf = validateCsrf(req)
@@ -43,10 +52,16 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData()
     const shipmentId = formData.get('shipmentId') as string
-    const docType = (formData.get('docType') as string) || 'OTHER'
+    const docType = ((formData.get('docType') || formData.get('type')) as string) || 'OTHER'
     const customTypeName = (formData.get('customTypeName') as string) || ''
     const docDate = (formData.get('docDate') as string) || new Date().toISOString().slice(0, 10)
-    const files = formData.getAll('files') as File[]
+    const convertWordToPdf = String(formData.get('convertToPdf') || '').toLowerCase() === 'true'
+    const rawRetention = Number(formData.get('retentionYears') || 5)
+    const retentionYears = Math.min(5, Math.max(2, isNaN(rawRetention) ? 5 : rawRetention))
+
+    const pluralFiles = formData.getAll('files').filter((f): f is File => f instanceof File)
+    const singularFiles = formData.getAll('file').filter((f): f is File => f instanceof File)
+    const files = pluralFiles.length > 0 ? pluralFiles : singularFiles
 
     if (!files || files.length === 0) {
       return NextResponse.json({ error: 'Không tìm thấy file tải lên.' }, { status: 400 })
@@ -82,10 +97,10 @@ export async function POST(req: Request) {
     const createdDocs = []
 
     for (const file of files) {
-      const ext = path.extname(file.name).toLowerCase()
+      let ext = path.extname(file.name).toLowerCase()
       if (!ALLOWED_EXTENSIONS.includes(ext)) {
         return NextResponse.json(
-          { error: `Định dạng ${ext} không được hỗ trợ. Chỉ chấp nhận PDF, JPG, PNG.` },
+          { error: `Định dạng ${ext} không được hỗ trợ. Chỉ chấp nhận PDF, Word (.doc/.docx), Excel (.xls/.xlsx) và ảnh (.jpg/.jpeg/.png).` },
           { status: 400 }
         )
       }
@@ -97,7 +112,7 @@ export async function POST(req: Request) {
         )
       }
 
-      const fileBuffer = Buffer.from(await file.arrayBuffer())
+      let fileBuffer: Buffer = Buffer.from(await file.arrayBuffer())
 
       // 1. Kiểm tra toàn diện an ninh tập tin (Magic Bytes, MIME, Extension, PDF integrity)
       const uploadValidation = validateComprehensiveUpload(fileBuffer, file.name, file.type)
@@ -105,8 +120,24 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: uploadValidation.error }, { status: 400 })
       }
 
-      // 2. Tính mã băm SHA-256 Checksum
-      const checksum = uploadValidation.checksum
+      let finalFileName = file.name
+      let finalMimeType = uploadValidation.mimeType || file.type || 'application/octet-stream'
+      let finalPages = 1
+      let preExtractedText: string | null = null
+
+      // Tùy chọn Convert Word -> PDF ngay khi tải lên
+      if (convertWordToPdf && (ext === '.doc' || ext === '.docx')) {
+        const converted = await convertWordBufferToPdf(fileBuffer, file.name)
+        fileBuffer = converted.pdfBuffer
+        finalFileName = converted.pdfFileName
+        finalMimeType = 'application/pdf'
+        finalPages = converted.pageCount
+        preExtractedText = converted.extractedText
+        ext = '.pdf'
+      }
+
+      // 2. Tính mã băm SHA-256 Checksum của tập tin cuối cùng được lưu
+      const checksum = calculateChecksum(fileBuffer)
 
       // 3. Sửa logic chống trùng: So sánh checksum trong phạm vi lô hàng
       // Tìm tất cả các storageKey có cùng checksum, sau đó kiểm tra xem lô hàng này đã chứa chứng từ đó chưa
@@ -137,8 +168,7 @@ export async function POST(req: Request) {
       }
 
       // Giữ tên file gốc riêng để hiển thị, lưu tên đã sanitize cho storage
-      const originalFileName = file.name
-      const safeFileName = sanitizeFileName(file.name)
+      const originalFileName = finalFileName
       const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       const storageKey = generateStorageKey({ extension: ext })
       const provider = getStorageProvider()
@@ -146,7 +176,7 @@ export async function POST(req: Request) {
       // Ghi tập tin vật lý trước (nếu ghi file lỗi thì không tạo bản ghi DB)
       let writtenStorageKey: string | null = null
       try {
-        await provider.put(storageKey, fileBuffer, uploadValidation.mimeType || file.type)
+        await provider.put(storageKey, fileBuffer, finalMimeType)
         writtenStorageKey = storageKey
       } catch (writeErr: any) {
         console.error('Lỗi khi ghi file vào StorageProvider:', writeErr)
@@ -155,9 +185,10 @@ export async function POST(req: Request) {
 
       const displayLabel = docType === 'OTHER' && customTypeName ? customTypeName : (DOC_TYPE_LABEL[docType as DocType] ?? docType)
       const title = `${displayLabel} ${shipment.jobNo}`
+      const retentionUntil = computeRetentionUntil(docDate, retentionYears)
 
       // 4. Trích xuất text & OCR Metadata thông minh với bảo toàn bố cục format
-      const rawOcrText = await extractTextFromBufferAsync(fileBuffer, file.name)
+      const rawOcrText = preExtractedText || (await extractTextFromBufferAsync(fileBuffer, originalFileName))
       const extractedLogistics = extractLogisticsFields(rawOcrText)
       const structuredHtml = generateStructuredDocumentHtml(title, rawOcrText, extractedLogistics)
 
@@ -177,10 +208,14 @@ export async function POST(req: Request) {
               customTypeName: customTypeName || null,
               title,
               fileName: originalFileName,
-              fileSizeBytes: file.size,
+              mimeType: finalMimeType,
+              fileSizeBytes: fileBuffer.length,
+              checksumSha256: checksum,
               storageKey,
-              pages: ext === '.pdf' ? 1 : 1,
+              pages: finalPages,
               docDate,
+              retentionYears,
+              retentionUntil,
               createdBy: sessionUser.id,
               updatedBy: sessionUser.id,
               editedHtml: structuredHtml,
@@ -193,9 +228,9 @@ export async function POST(req: Request) {
               versionNumber: 1,
               fileName: originalFileName,
               storageKey,
-              sizeBytes: file.size,
+              sizeBytes: fileBuffer.length,
               uploadedBy: sessionUser.id,
-              changeNote: 'Tải lên ban đầu',
+              changeNote: convertWordToPdf && finalFileName !== file.name ? `Chuyển đổi từ ${file.name} sang PDF` : 'Tải lên ban đầu',
             },
           })
 
@@ -217,8 +252,8 @@ export async function POST(req: Request) {
             data: {
               storageKey,
               bucket: provider.driver === 's3' ? (process.env.S3_BUCKET || 'tml-storage-vault') : 'tml-vault',
-              mimeType: uploadValidation.mimeType || file.type || (ext === '.pdf' ? 'application/pdf' : 'image/jpeg'),
-              sizeBytes: file.size,
+              mimeType: finalMimeType,
+              sizeBytes: fileBuffer.length,
               checksumSha256: checksum,
             },
           })
@@ -238,8 +273,11 @@ export async function POST(req: Request) {
               status: 'SUCCESS',
               diffJson: JSON.stringify({
                 fileName: originalFileName,
-                size: file.size,
+                mimeType: finalMimeType,
+                size: fileBuffer.length,
                 checksumSha256: checksum,
+                retentionYears,
+                retentionUntil,
                 shipment: shipment.jobNo,
                 confidenceScore: extractedLogistics.confidenceScore,
               }),
@@ -285,6 +323,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       count: createdDocs.length,
+      document: createdDocs[0],
       documents: createdDocs,
     })
   } catch (error: any) {

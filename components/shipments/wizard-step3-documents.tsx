@@ -5,7 +5,6 @@ import {
   UploadCloudIcon,
   FileTextIcon,
   CheckCircle2Icon,
-  AlertCircleIcon,
   RefreshCwIcon,
   XIcon,
   ArrowLeftIcon,
@@ -13,12 +12,15 @@ import {
   ClockIcon,
   ShieldAlertIcon,
   FileIcon,
+  FileType2Icon,
+  DownloadIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DOC_TYPE_LABEL } from '@/lib/labels'
@@ -30,6 +32,7 @@ export interface UploadQueueItem {
   file: File
   docType: DocType
   customTypeName?: string
+  convertToPdf?: boolean
   progress: number
   status: 'PENDING' | 'UPLOADING' | 'COMPLETED' | 'FAILED'
   error?: string
@@ -55,7 +58,7 @@ interface WizardStep3DocumentsProps {
   onDocUploaded: () => void
 }
 
-const ALLOWED_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png']
+const ALLOWED_EXTS = ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.jpg', '.jpeg', '.png']
 const MAX_FILE_SIZE = 25 * 1024 * 1024 // 25MB
 
 export function WizardStep3Documents({
@@ -70,16 +73,40 @@ export function WizardStep3Documents({
   onDocUploaded,
 }: WizardStep3DocumentsProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const wordConvertInputRef = useRef<HTMLInputElement>(null)
   const [queue, setQueue] = useState<UploadQueueItem[]>([])
   const [isDragging, setIsDragging] = useState(false)
+  const [autoConvertWord, setAutoConvertWord] = useState(false)
+  const [retentionYears, setRetentionYears] = useState('5')
+  const [convertingDocId, setConvertingDocId] = useState<string | null>(null)
+  const [convertingStandalone, setConvertingStandalone] = useState(false)
 
-  // Danh sách các loại chứng từ sẵn có
   const docTypeOptions: { value: DocType; label: string }[] = (
     Object.keys(DOC_TYPE_LABEL) as DocType[]
   ).map((k) => ({
     value: k,
     label: DOC_TYPE_LABEL[k],
   }))
+
+  const guessDocTypeFromName = (fileName: string): DocType => {
+    const upperName = fileName.toUpperCase()
+    if (upperName.includes('BL') || upperName.includes('BILL') || upperName.includes('VANDON')) return 'BL'
+    if (upperName.includes('INV') || upperName.includes('HOADON') || upperName.includes('C_I')) return 'INVOICE'
+    if (upperName.includes('PKL') || upperName.includes('PACKING')) return 'PACKING_LIST'
+    if (upperName.includes('CO') || upperName.includes('ORIGIN')) return 'CO'
+    if (upperName.includes('CUSTOMS') || upperName.includes('HAIQUAN') || upperName.includes('TKHQ')) return 'CUSTOMS'
+    if (upperName.includes('CONTRACT') || upperName.includes('HOPDONG')) return 'CONTRACT'
+    if (upperName.includes('LOA')) return 'LOA'
+    if (upperName.includes('POA')) return 'POA'
+    if (upperName.includes('DO') || upperName.includes('DELIVERY')) return 'DELIVERY_ORDER'
+    if (upperName.includes('AN') || upperName.includes('ARRIVAL')) return 'ARRIVAL_NOTICE'
+    if (upperName.includes('BOOKING') || upperName.includes('BKG')) return 'BOOKING'
+
+    const missingReq = requirements.find(
+      (r) => r.status === 'MISSING' && !queue.some((q) => q.docType === r.docType)
+    )
+    return (missingReq?.docType as DocType) || 'OTHER'
+  }
 
   const handleFilesAdded = (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -88,10 +115,13 @@ export function WizardStep3Documents({
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i]
-      const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+      const dotIdx = file.name.lastIndexOf('.')
+      const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : ''
 
-      if (!['.pdf', '.jpg', '.jpeg', '.png'].includes(ext)) {
-        toast.error(`Tệp tin "${file.name}" không đúng định dạng. Chỉ chấp nhận PDF, JPG, PNG.`)
+      if (!ALLOWED_EXTS.includes(ext)) {
+        toast.error(
+          `Tệp tin "${file.name}" không đúng định dạng. Chỉ chấp nhận PDF, Word (.doc/.docx), Excel (.xls/.xlsx) và ảnh (.jpg/.png).`
+        )
         continue
       }
 
@@ -100,29 +130,14 @@ export function WizardStep3Documents({
         continue
       }
 
-      // Đoán loại chứng từ theo tên file hoặc checklist còn thiếu
-      let guessedType: DocType = 'OTHER'
-      const upperName = file.name.toUpperCase()
-      if (upperName.includes('BL') || upperName.includes('BILL') || upperName.includes('VANDON')) guessedType = 'BL'
-      else if (upperName.includes('INV') || upperName.includes('HOADON')) guessedType = 'INVOICE'
-      else if (upperName.includes('PKL') || upperName.includes('PACKING')) guessedType = 'PACKING_LIST'
-      else if (upperName.includes('CO') || upperName.includes('ORIGIN')) guessedType = 'CO'
-      else if (upperName.includes('CUSTOMS') || upperName.includes('HAIQUAN')) guessedType = 'CUSTOMS'
-      else if (upperName.includes('DO') || upperName.includes('DELIVERY')) guessedType = 'DELIVERY_ORDER'
-      else if (upperName.includes('AN') || upperName.includes('ARRIVAL')) guessedType = 'ARRIVAL_NOTICE'
-      else if (upperName.includes('BOOKING')) guessedType = 'BOOKING'
-      else {
-        // Tìm loại còn thiếu trong checklist
-        const missingReq = requirements.find(
-          (r) => r.status === 'MISSING' && !queue.some((q) => q.docType === r.docType)
-        )
-        if (missingReq) guessedType = missingReq.docType as DocType
-      }
+      const isWord = ext === '.doc' || ext === '.docx'
+      const guessedType = guessDocTypeFromName(file.name)
 
       newItems.push({
         id: `queue_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         file,
         docType: guessedType,
+        convertToPdf: isWord && autoConvertWord,
         progress: 0,
         status: 'PENDING',
       })
@@ -130,27 +145,33 @@ export function WizardStep3Documents({
 
     if (newItems.length > 0) {
       setQueue((prev) => [...prev, ...newItems])
-      // Tự động upload từng file trong danh sách vừa thêm
       newItems.forEach((item) => executeUpload(item))
     }
   }
 
   const executeUpload = async (item: UploadQueueItem) => {
-    // Cập nhật trạng thái item sang UPLOADING
+    if (!shipmentId) {
+      toast.error('Chưa có mã định danh lô hàng. Vui lòng lưu bước 1 & bước 2 trước.')
+      return
+    }
+
     setQueue((prev) =>
       prev.map((q) => (q.id === item.id ? { ...q, status: 'UPLOADING', progress: 15, error: undefined } : q))
     )
 
     try {
       const formData = new FormData()
-      formData.append('file', item.file)
+      formData.append('files', item.file)
       formData.append('shipmentId', shipmentId)
-      formData.append('type', item.docType)
+      formData.append('docType', item.docType)
+      formData.append('retentionYears', retentionYears)
+      if (item.convertToPdf) {
+        formData.append('convertToPdf', 'true')
+      }
       if (item.customTypeName) {
         formData.append('customTypeName', item.customTypeName)
       }
 
-      // Giả lập tiến trình upload mượt mà
       const progressTimer = setInterval(() => {
         setQueue((prev) =>
           prev.map((q) => {
@@ -197,7 +218,7 @@ export function WizardStep3Documents({
       )
 
       toast.success(`Đã tải lên "${item.file.name}"`, {
-        description: `Đã lưu trữ qua StorageProvider và cập nhật checklist ${DOC_TYPE_LABEL[item.docType] || item.docType}.`,
+        description: `Đã lưu trữ bền vững và cập nhật checklist ${DOC_TYPE_LABEL[item.docType] || item.docType}.`,
       })
 
       onDocUploaded()
@@ -210,6 +231,64 @@ export function WizardStep3Documents({
         )
       )
       toast.error(`Lỗi kết nối khi tải lên "${item.file.name}"`)
+    }
+  }
+
+  const handleConvertExistingDoc = async (docId: string, fileName: string) => {
+    setConvertingDocId(docId)
+    try {
+      const res = await fetch(`/api/documents/${docId}/convert`, {
+        method: 'POST',
+        headers: { 'x-csrf-protection': '1' },
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error('Chuyển đổi Word → PDF thất bại', { description: data.error })
+        return
+      }
+      toast.success(`Đã chuyển đổi "${fileName}" sang PDF thành công!`, {
+        description: `Đã tạo bản PDF lưu trữ (${data.pageCount} trang).`,
+      })
+      onDocUploaded()
+    } catch {
+      toast.error('Lỗi kết nối khi chuyển đổi sang PDF.')
+    } finally {
+      setConvertingDocId(null)
+    }
+  }
+
+  const handleStandaloneWordToPdf = async (file: File | undefined) => {
+    if (!file) return
+    setConvertingStandalone(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await fetch('/api/documents/convert', {
+        method: 'POST',
+        headers: { 'x-csrf-protection': '1' },
+        body: fd,
+      })
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        toast.error('Convert Word → PDF thất bại', { description: err.error || 'Tệp không hợp lệ.' })
+        return
+      }
+
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = file.name.replace(/\.(docx?|DOCX?)$/, '.pdf')
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      toast.success(`Đã chuyển đổi "${file.name}" sang PDF và tải xuống!`)
+    } catch {
+      toast.error('Không thể kết nối máy chủ để chuyển đổi PDF.')
+    } finally {
+      setConvertingStandalone(false)
     }
   }
 
@@ -227,22 +306,21 @@ export function WizardStep3Documents({
     )
   }
 
-  // Đối soát checklist yêu cầu với chứng từ đã upload
   const effectiveUploadedDocTypes = new Set([
     ...uploadedDocs.map((d) => d.type),
     ...queue.filter((q) => q.status === 'COMPLETED').map((q) => q.docType),
   ])
 
   const missingCount = requirements.filter(
-    (r) => !effectiveUploadedDocTypes.has(r.docType)
+    (r) => (r.docType as string) !== 'ARRIVAL_NOTICE' && !effectiveUploadedDocTypes.has(r.docType)
   ).length
 
   return (
     <Card className="border-border/60 shadow-sm">
       <CardHeader>
-        <CardTitle className="text-lg">Bước 3: Đính kèm Chứng từ & Hoàn tất Lô hàng</CardTitle>
+        <CardTitle className="text-lg">Bước 3: Đính kèm Chứng từ &amp; Hoàn tất Lô hàng</CardTitle>
         <CardDescription>
-          Tải lên các chứng từ bắt buộc cho lô hàng <span className="font-semibold text-foreground">{jobNo}</span> qua StorageProvider.
+          Tải lên chứng từ cho lô hàng <span className="font-semibold text-foreground font-mono">{jobNo}</span> (PDF, Word, Excel, Ảnh) hoặc bổ sung trước ngày tàu đi/đến.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -259,35 +337,90 @@ export function WizardStep3Documents({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-            {requirements.map((req) => {
-              const isUploaded = effectiveUploadedDocTypes.has(req.docType)
-              const label = DOC_TYPE_LABEL[req.docType as DocType] || req.docType
+            {requirements
+              .filter((r) => (r.docType as string) !== 'ARRIVAL_NOTICE')
+              .map((req) => {
+                const isUploaded = effectiveUploadedDocTypes.has(req.docType)
+                const label = DOC_TYPE_LABEL[req.docType as DocType] || req.docType
 
-              return (
-                <div
-                  key={req.id || req.docType}
-                  className={cn(
-                    'flex items-center justify-between rounded-md border p-2 text-xs transition-colors',
-                    isUploaded
-                      ? 'border-success/30 bg-success/10 text-success'
-                      : 'border-border bg-background text-muted-foreground'
-                  )}
-                >
-                  <span className="font-medium truncate pr-1" title={label}>
-                    {label}
-                  </span>
-                  {isUploaded ? (
-                    <Badge variant="success" className="text-[10px] h-4 px-1 shrink-0">
-                      Đã có
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-[10px] h-4 px-1 shrink-0 text-muted-foreground">
-                      Thiếu
-                    </Badge>
-                  )}
-                </div>
-              )
-            })}
+                return (
+                  <div
+                    key={req.id || req.docType}
+                    className={cn(
+                      'flex items-center justify-between rounded-md border p-2 text-xs transition-colors',
+                      isUploaded
+                        ? 'border-success/30 bg-success/10 text-success'
+                        : 'border-border bg-background text-muted-foreground'
+                    )}
+                  >
+                    <span className="font-medium truncate pr-1" title={label}>
+                      {label}
+                    </span>
+                    {isUploaded ? (
+                      <Badge variant="success" className="text-[10px] h-4 px-1 shrink-0">
+                        Đã có
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] h-4 px-1 shrink-0 text-muted-foreground">
+                        Thiếu
+                      </Badge>
+                    )}
+                  </div>
+                )
+              })}
+          </div>
+        </div>
+
+        {/* TÙY CHỌN LƯU TRỮ & CONVERT WORD -> PDF */}
+        <div className="flex flex-col gap-3 rounded-lg border bg-muted/15 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <Switch id="auto-convert-word" checked={autoConvertWord} onCheckedChange={setAutoConvertWord} />
+              <Label htmlFor="auto-convert-word" className="text-xs font-medium cursor-pointer">
+                Tự động Convert Word (.doc/.docx) → PDF khi tải lên
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Label htmlFor="retention-years" className="text-xs text-muted-foreground">
+                Thời hạn lưu trữ:
+              </Label>
+              <Select value={retentionYears} onValueChange={(v) => v && setRetentionYears(v)}>
+                <SelectTrigger id="retention-years" className="h-8 w-44 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="5">5 năm (Luật Hải quan 2014)</SelectItem>
+                  <SelectItem value="4">4 năm</SelectItem>
+                  <SelectItem value="3">3 năm</SelectItem>
+                  <SelectItem value="2">2 năm (Tối thiểu)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div>
+            <input
+              ref={wordConvertInputRef}
+              type="file"
+              accept=".doc,.docx"
+              className="hidden"
+              onChange={(e) => {
+                handleStandaloneWordToPdf(e.target.files?.[0])
+                e.target.value = ''
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={convertingStandalone}
+              onClick={() => wordConvertInputRef.current?.click()}
+              className="gap-1.5 text-xs"
+            >
+              <FileType2Icon className="size-3.5 text-primary" />
+              {convertingStandalone ? 'Đang chuyển đổi...' : 'Convert nhanh Word → PDF'}
+            </Button>
           </div>
         </div>
 
@@ -315,8 +448,11 @@ export function WizardStep3Documents({
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".pdf,.jpg,.jpeg,.png"
-            onChange={(e) => handleFilesAdded(e.target.files)}
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+            onChange={(e) => {
+              handleFilesAdded(e.target.files)
+              e.target.value = ''
+            }}
             className="hidden"
           />
 
@@ -328,7 +464,7 @@ export function WizardStep3Documents({
             Kéo thả hoặc nhấn để chọn tệp tin chứng từ
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            Hỗ trợ chọn nhiều file: <span className="font-medium">PDF, JPG, PNG</span> (Tối đa 25MB/tệp).
+            Hỗ trợ chọn nhiều file: <span className="font-medium text-foreground">PDF, Word (.doc/.docx), Excel (.xls/.xlsx), JPG, PNG</span> (Tối đa 25MB/tệp).
           </p>
         </div>
 
@@ -348,18 +484,18 @@ export function WizardStep3Documents({
                         </p>
                         <p className="text-[11px] text-muted-foreground">
                           {(item.file.size / 1024 / 1024).toFixed(2)} MB
+                          {item.convertToPdf && ' · Tự động Convert sang PDF'}
                         </p>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {/* Chọn loại chứng từ cho tệp */}
                       <Select
                         value={item.docType}
                         onValueChange={(val) => handleDocTypeChange(item.id, val as DocType)}
                         disabled={item.status === 'UPLOADING' || item.status === 'COMPLETED'}
                       >
-                        <SelectTrigger className="h-8 text-xs w-44">
+                        <SelectTrigger className="h-8 text-xs w-48">
                           <SelectValue placeholder="Chọn loại chứng từ" />
                         </SelectTrigger>
                         <SelectContent>
@@ -371,7 +507,6 @@ export function WizardStep3Documents({
                         </SelectContent>
                       </Select>
 
-                      {/* Trạng thái / Thử lại / Xóa */}
                       {item.status === 'COMPLETED' && (
                         <span className="flex items-center gap-1 text-xs text-success font-medium">
                           <CheckCircle2Icon className="size-4" /> Thành công
@@ -416,18 +551,16 @@ export function WizardStep3Documents({
                     </div>
                   </div>
 
-                  {/* Thanh tiến trình */}
                   {item.status === 'UPLOADING' && (
                     <div className="space-y-1">
                       <div className="flex justify-between text-[11px] text-muted-foreground">
-                        <span>Đang lưu trữ bền vững vào StorageProvider...</span>
+                        <span>Đang lưu trữ bền vững &amp; trích xuất OCR...</span>
                         <span>{item.progress}%</span>
                       </div>
                       <Progress value={item.progress} className="h-1.5" />
                     </div>
                   )}
 
-                  {/* Báo lỗi riêng cho từng file */}
                   {item.status === 'FAILED' && item.error && (
                     <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 p-2 text-xs text-destructive">
                       <ShieldAlertIcon className="size-3.5 shrink-0 mt-0.5" />
@@ -447,17 +580,38 @@ export function WizardStep3Documents({
               Chứng từ hiện có trong hồ sơ lô hàng ({uploadedDocs.length})
             </Label>
             <div className="grid gap-2 sm:grid-cols-2">
-              {uploadedDocs.map((doc) => (
-                <div key={doc.id} className="flex items-center justify-between rounded-lg border p-2.5 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <FileTextIcon className="size-4 text-primary shrink-0" />
-                    <span className="font-medium truncate text-foreground">{doc.title}</span>
+              {uploadedDocs.map((doc) => {
+                const isWord = /\.(docx?)$/i.test(doc.fileName || '')
+                return (
+                  <div key={doc.id} className="flex items-center justify-between gap-2 rounded-lg border p-2.5 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileTextIcon className="size-4 text-primary shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-medium truncate text-foreground">{doc.title}</p>
+                        <p className="text-[11px] text-muted-foreground truncate">{doc.fileName}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isWord && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={convertingDocId === doc.id}
+                          onClick={() => handleConvertExistingDoc(doc.id, doc.fileName)}
+                          className="h-6 px-2 text-[10px] gap-1"
+                        >
+                          <DownloadIcon className="size-3" />
+                          {convertingDocId === doc.id ? 'Đang đổi...' : 'Convert → PDF'}
+                        </Button>
+                      )}
+                      <Badge variant="outline" className="text-[10px] shrink-0 font-mono">
+                        {DOC_TYPE_LABEL[doc.type as DocType] || doc.type}
+                      </Badge>
+                    </div>
                   </div>
-                  <Badge variant="outline" className="text-[10px] shrink-0 font-mono">
-                    {DOC_TYPE_LABEL[doc.type as DocType] || doc.type}
-                  </Badge>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
@@ -478,7 +632,7 @@ export function WizardStep3Documents({
               className="w-full sm:w-auto gap-2"
             >
               <ClockIcon className="size-4" />
-              Hoàn tất sau (Lưu lô & bổ sung chứng từ sau)
+              Hoàn tất sau (Lưu lô &amp; bổ sung chứng từ sau)
             </Button>
 
             <Button

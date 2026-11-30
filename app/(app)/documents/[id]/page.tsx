@@ -56,6 +56,27 @@ export default async function DocumentDetailPage({
     )
   }
 
+  // Ghi Audit Log cho lượt xem chi tiết chứng từ
+  const { prisma } = await import('@/lib/prisma')
+  await prisma.auditLog
+    .create({
+      data: {
+        orgId: sessionUser.orgId,
+        userId: sessionUser.id,
+        action: 'view',
+        resourceType: 'document',
+        resourceId: data.document.id,
+        status: 'SUCCESS',
+      },
+    })
+    .catch(() => {})
+
+  const docLogs = await prisma.auditLog.findMany({
+    where: { resourceId: data.document.id },
+    orderBy: { createdAt: 'desc' },
+    take: 15,
+  })
+
   return (
     <DocumentDetailView
       document={data.document}
@@ -63,6 +84,14 @@ export default async function DocumentDetailPage({
       customer={data.customer}
       archiveBox={data.archiveBox}
       users={users}
+      auditLogs={docLogs.map((l) => ({
+        id: l.id,
+        userId: l.userId,
+        action: l.action,
+        status: l.status,
+        at: l.createdAt.toISOString(),
+        diffJson: l.diffJson ?? undefined,
+      }))}
     />
   )
 }

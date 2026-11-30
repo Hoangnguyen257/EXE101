@@ -156,6 +156,14 @@ export async function POST(req: Request) {
     const ext = path.extname(pending.fileName).toLowerCase()
     const structuredHtml = generateStructuredDocumentHtml(title, rawOcrText, extractedLogistics)
 
+    const docDate = pending.docDate || new Date().toISOString().slice(0, 10)
+    const retentionYears = 5
+    const retDate = new Date(docDate)
+    const validRetDate = isNaN(retDate.getTime()) ? new Date() : retDate
+    validRetDate.setFullYear(validRetDate.getFullYear() + retentionYears)
+    const retentionUntil = validRetDate.toISOString().slice(0, 10)
+    const resolvedMime = validation.mimeType || pending.mimeType || 'application/octet-stream'
+
     // Gói tạo Document + Version + OcrResult + StorageObject trong một transaction
     // Nếu bước DB lỗi -> Xóa file đã upload trên storage để rollback
     let newDoc
@@ -173,10 +181,14 @@ export async function POST(req: Request) {
             customTypeName: pending.customTypeName,
             title,
             fileName: pending.fileName,
+            mimeType: resolvedMime,
             fileSizeBytes: fileBuffer.length,
+            checksumSha256: checksum,
             storageKey: pending.storageKey,
             pages: ext === '.pdf' ? 1 : 1,
-            docDate: pending.docDate || new Date().toISOString().slice(0, 10),
+            docDate,
+            retentionYears,
+            retentionUntil,
             createdBy: sessionUser.id,
             updatedBy: sessionUser.id,
             editedHtml: structuredHtml,

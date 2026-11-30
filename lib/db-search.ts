@@ -56,16 +56,30 @@ export async function dbSearch(
     const orConds: any[] = []
     if (scope === 'all' || scope === 'job') {
       orConds.push({ jobNo: { contains: trimmed } })
+      orConds.push({ customsDeclNo: { contains: trimmed } })
+      orConds.push({
+        goods: {
+          some: {
+            OR: [
+              { description: { contains: trimmed } },
+              { hsCode: { contains: trimmed } },
+            ],
+          },
+        },
+      })
     }
     if (scope === 'all' || scope === 'bill') {
       orConds.push({ blNo: { contains: trimmed } })
     }
     if (scope === 'all' || scope === 'customer') {
+      orConds.push({ consigneeName: { contains: trimmed } })
+      orConds.push({ shipperName: { contains: trimmed } })
       orConds.push({
         customer: {
           OR: [
             { name: { contains: trimmed } },
             { shortName: { contains: trimmed } },
+            { taxCode: { contains: trimmed } },
           ],
         },
       })
@@ -105,16 +119,19 @@ export async function dbSearch(
       orConds.push({ title: { contains: trimmed } })
       orConds.push({ fileName: { contains: trimmed } })
       orConds.push({ shipment: { jobNo: { contains: trimmed } } })
+      orConds.push({ shipment: { customsDeclNo: { contains: trimmed } } })
     }
     if (scope === 'all' || scope === 'bill') {
       orConds.push({ shipment: { blNo: { contains: trimmed } } })
     }
     if (scope === 'all' || scope === 'customer') {
+      orConds.push({ shipment: { consigneeName: { contains: trimmed } } })
       orConds.push({
         customer: {
           OR: [
             { name: { contains: trimmed } },
             { shortName: { contains: trimmed } },
+            { taxCode: { contains: trimmed } },
           ],
         },
       })

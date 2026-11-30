@@ -2,26 +2,39 @@ import type { AuditAction, DocType, PermissionAction, Role, ShipmentStatus } fro
 
 export const DOC_TYPE_LABEL: Record<DocType, string> = {
   BL: 'Vận đơn (B/L)',
-  INVOICE: 'Hóa đơn (Invoice)',
+  INVOICE: 'Hóa đơn thương mại (C/I)',
   PACKING_LIST: 'Phiếu đóng gói (Packing List)',
   BOOKING: 'Xác nhận đặt chỗ (Booking)',
   DELIVERY_ORDER: 'Lệnh giao hàng điện tử (eDO)',
   ARRIVAL_NOTICE: 'Thông báo hàng đến (Arrival Notice)',
   CUSTOMS: 'Tờ khai hải quan (TKHQ)',
   CO: 'Chứng nhận xuất xứ (C/O)',
+  CONTRACT: 'Hợp đồng ngoại thương (Contract)',
+  LOA: 'Thư ủy quyền (LOA)',
+  POA: 'Giấy ủy quyền (POA)',
   OTHER: 'Khác',
 }
 
 export const DOC_TYPE_SHORT: Record<DocType, string> = {
   BL: 'B/L',
-  INVOICE: 'Invoice',
+  INVOICE: 'C/I · Invoice',
   PACKING_LIST: 'Packing List',
   BOOKING: 'Booking',
   DELIVERY_ORDER: 'eDO',
   ARRIVAL_NOTICE: 'Arrival Notice',
   CUSTOMS: 'TKHQ',
   CO: 'C/O',
+  CONTRACT: 'Contract',
+  LOA: 'LOA',
+  POA: 'POA',
   OTHER: 'Khác',
+}
+
+export const TRANSPORT_MODE_LABEL: Record<string, string> = {
+  air: 'Air',
+  sea: 'Sea',
+  multimodal: 'Multimodal Transport',
+  road: 'Multimodal Transport', // Tương thích dữ liệu cũ
 }
 
 export const SHIPMENT_STATUS_LABEL: Record<ShipmentStatus, string> = {
@@ -59,6 +72,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   upload: 'Tải lên',
   share: 'Chia sẻ',
   restore: 'Khôi phục',
+  convert: 'Chuyển đổi Word → PDF',
   login: 'Đăng nhập',
   logout: 'Đăng xuất',
   approve: 'Phê duyệt',

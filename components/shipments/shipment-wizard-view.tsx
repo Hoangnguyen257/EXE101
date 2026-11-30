@@ -26,6 +26,7 @@ interface CustomerItem {
 
 interface ShipmentWizardViewProps {
   allowedDepartments: DepartmentItem[]
+  allDepartments?: DepartmentItem[]
   customers: CustomerItem[]
   suggestedJobNo: string
   initialShipment?: any
@@ -33,6 +34,7 @@ interface ShipmentWizardViewProps {
 
 export function ShipmentWizardView({
   allowedDepartments,
+  allDepartments = [],
   customers,
   suggestedJobNo,
   initialShipment,
@@ -49,7 +51,8 @@ export function ShipmentWizardView({
   const [step1Data, setStep1Data] = useState({
     jobNo: initialShipment?.jobNo || suggestedJobNo,
     departmentId: initialShipment?.departmentId || allowedDepartments[0]?.id || '',
-    mode: initialShipment?.mode || 'sea',
+    direction: (initialShipment?.direction === 'import' ? 'import' : 'export') as 'export' | 'import',
+    mode: (initialShipment?.mode === 'road' ? 'multimodal' : initialShipment?.mode || 'sea') as 'air' | 'sea' | 'multimodal',
     origin: initialShipment?.origin || '',
     destination: initialShipment?.destination || '',
   })
@@ -67,6 +70,9 @@ export function ShipmentWizardView({
     blNo: initialShipment?.blNo || '',
     etd: initialShipment?.etd || '',
     eta: initialShipment?.eta || '',
+    customsDeclNo: initialShipment?.customsDeclNo || '',
+    consigneeName: initialShipment?.consigneeName || '',
+    shipperName: initialShipment?.shipperName || '',
     carrier: initialShipment?.extra?.carrier || '',
     vessel: initialShipment?.extra?.vessel || '',
     voyage: initialShipment?.extra?.voyage || '',
@@ -90,7 +96,8 @@ export function ShipmentWizardView({
           setStep1Data({
             jobNo: s.jobNo,
             departmentId: s.departmentId || '',
-            mode: s.mode,
+            direction: s.direction === 'import' ? 'import' : 'export',
+            mode: s.mode === 'road' ? 'multimodal' : s.mode,
             origin: s.origin || '',
             destination: s.destination || '',
           })
@@ -100,6 +107,9 @@ export function ShipmentWizardView({
             blNo: s.blNo || '',
             etd: s.etd || '',
             eta: s.eta || '',
+            customsDeclNo: s.customsDeclNo || '',
+            consigneeName: s.consigneeName || '',
+            shipperName: s.shipperName || '',
             carrier: s.extra?.carrier || '',
             vessel: s.extra?.vessel || '',
             voyage: s.extra?.voyage || '',
@@ -328,6 +338,7 @@ export function ShipmentWizardView({
         <WizardStep1Basic
           initialData={step1Data}
           allowedDepartments={allowedDepartments}
+          allDepartments={allDepartments}
           loading={loading}
           onNext={(data) => handleStep1Submit(data, false)}
           onSaveDraft={(data) => handleStep1Submit(data, true)}

@@ -260,24 +260,28 @@ model Customer {
 }
 
 model Shipment {
-  id           String   @id @default(cuid())
-  orgId        String
-  jobNo        String   @unique
-  blNo         String?
-  customerId   String?
-  departmentId String?
-  mode         String   @default("sea") // sea, air, road
-  origin       String?
-  destination  String?
-  etd          String?
-  eta          String?
-  status       String   @default("draft") // draft, booking, in_transit, arrived, on_yard, customs, delivered, closed
-  draftStep    Int      @default(1)
-  extra        Json?
-  ownerId      String
-  goodsDesc    String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id            String   @id @default(cuid())
+  orgId         String
+  jobNo         String   @unique
+  blNo          String?
+  customerId    String?
+  departmentId  String?
+  direction     String   @default("export") // export, import
+  mode          String   @default("sea") // sea, air, multimodal
+  origin        String?
+  destination   String?
+  etd           String?
+  eta           String?
+  customsDeclNo String?
+  consigneeName String?
+  shipperName   String?
+  status        String   @default("draft") // draft, booking, in_transit, arrived, on_yard, customs, delivered, closed
+  draftStep     Int      @default(1)
+  extra         Json?
+  ownerId       String
+  goodsDesc     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   organization  Organization             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   customer      Customer?                @relation(fields: [customerId], references: [id])
@@ -294,6 +298,7 @@ model Shipment {
   @@index([orgId, status])
   @@index([departmentId])
   @@index([jobNo])
+  @@index([customsDeclNo])
   @@index([createdAt])
 }
 
@@ -355,31 +360,35 @@ model ShipmentRequirement {
 // ---------------------------------------------------------------------------
 
 model Document {
-  id             String    @id @default(cuid())
-  orgId          String
-  shipmentId     String
-  customerId     String?
-  departmentId   String?
-  type           String    // BL, INVOICE, PACKING_LIST, etc.
-  customTypeName String?
-  title          String
-  fileName       String
-  fileSizeBytes  Int       @default(0)
-  storageKey     String
-  pages          Int       @default(1)
-  docDate        String
-  retentionUntil String?
-  archiveBoxId   String?
-  editedHtml     String?
-  isLocked       Boolean   @default(false)
-  lockedBy       String?
-  lockedAt       DateTime?
-  isDeleted      Boolean   @default(false)
-  deletedAt      DateTime?
-  createdBy      String
-  updatedBy      String
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                 String    @id @default(cuid())
+  orgId              String
+  shipmentId         String
+  customerId         String?
+  departmentId       String?
+  type               String    // BL, INVOICE, PACKING_LIST, etc.
+  customTypeName     String?
+  title              String
+  fileName           String
+  mimeType           String?
+  fileSizeBytes      Int       @default(0)
+  checksumSha256     String?
+  storageKey         String
+  pages              Int       @default(1)
+  docDate            String
+  retentionYears     Int       @default(5) // 2-5 năm theo Luật Hải quan 2014
+  retentionUntil     String?
+  convertedFromDocId String?
+  archiveBoxId       String?
+  editedHtml         String?
+  isLocked           Boolean   @default(false)
+  lockedBy           String?
+  lockedAt           DateTime?
+  isDeleted          Boolean   @default(false)
+  deletedAt          DateTime?
+  createdBy          String
+  updatedBy          String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   organization   Organization             @relation(fields: [orgId], references: [id], onDelete: Cascade)
   shipment       Shipment                 @relation(fields: [shipmentId], references: [id], onDelete: Cascade)

@@ -53,6 +53,9 @@ export interface Step2Data {
   blNo?: string
   etd?: string
   eta?: string
+  customsDeclNo?: string
+  consigneeName?: string
+  shipperName?: string
   carrier?: string
   vessel?: string
   voyage?: string
@@ -95,6 +98,9 @@ export function WizardStep2Goods({
       data.blNo ||
         data.etd ||
         data.eta ||
+        data.customsDeclNo ||
+        data.consigneeName ||
+        data.shipperName ||
         data.carrier ||
         data.vessel ||
         data.voyage ||
@@ -484,6 +490,42 @@ export function WizardStep2Goods({
                       type="date"
                       value={data.eta || ''}
                       onChange={(e) => setData({ ...data, eta: e.target.value })}
+                      disabled={loading}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="customsDeclNo">Mã tờ khai Hải quan</Label>
+                    <Input
+                      id="customsDeclNo"
+                      placeholder="106281920140"
+                      value={data.customsDeclNo || ''}
+                      onChange={(e) => setData({ ...data, customsDeclNo: e.target.value })}
+                      disabled={loading}
+                      className="font-mono"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="consigneeName">Người nhận hàng (Consignee)</Label>
+                    <Input
+                      id="consigneeName"
+                      placeholder="Pacific Seafood Trading LLC..."
+                      value={data.consigneeName || ''}
+                      onChange={(e) => setData({ ...data, consigneeName: e.target.value })}
+                      disabled={loading}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="shipperName">Người gửi hàng (Shipper)</Label>
+                    <Input
+                      id="shipperName"
+                      placeholder="Công ty CP Hải Sản..."
+                      value={data.shipperName || ''}
+                      onChange={(e) => setData({ ...data, shipperName: e.target.value })}
                       disabled={loading}
                     />
                   </div>

@@ -10,6 +10,9 @@ export type DocType =
   | 'ARRIVAL_NOTICE'
   | 'CUSTOMS'
   | 'CO'
+  | 'CONTRACT'
+  | 'LOA'
+  | 'POA'
   | 'OTHER'
 
 export const REQUIRED_DOC_TYPES: DocType[] = [
@@ -25,11 +28,11 @@ export const REQUIRED_DOC_TYPES: DocType[] = [
 /**
  * Danh sách chứng từ theo chiều hàng:
  * - Hàng Xuất (VN -> xuất): B/L, Booking, Packing list, C/O, TKHQ, Invoice
- * - Hàng Nhập (Nhập -> VN): Arrival Notice, D/O (eDO), Packing List, C/O, TKHQ, Invoice, B/L
+ * - Hàng Nhập (Nhập -> VN): D/O (eDO), Packing List, C/O, TKHQ, Invoice, B/L
  */
-export function getRequiredDocTypes(shipment: { origin?: string | null; destination?: string | null; mode?: string }): DocType[] {
+export function getRequiredDocTypes(shipment: { origin?: string | null; destination?: string | null; mode?: string; direction?: string | null }): DocType[] {
   const originStr = shipment.origin || ''
-  const isExport = originStr.toUpperCase().includes('VN')
+  const isExport = shipment.direction ? shipment.direction === 'export' : originStr.toUpperCase().includes('VN')
   const mode = shipment.mode || 'sea'
 
   if (mode === 'air') {
@@ -38,8 +41,10 @@ export function getRequiredDocTypes(shipment: { origin?: string | null; destinat
       : ['PACKING_LIST', 'CO', 'CUSTOMS', 'INVOICE', 'BL']
   }
 
-  if (mode === 'road') {
-    return ['BL', 'PACKING_LIST', 'CUSTOMS', 'INVOICE', 'DELIVERY_ORDER']
+  if (mode === 'multimodal' || mode === 'road') {
+    return isExport
+      ? ['BL', 'BOOKING', 'PACKING_LIST', 'CO', 'CUSTOMS', 'INVOICE']
+      : ['BL', 'PACKING_LIST', 'CUSTOMS', 'INVOICE', 'DELIVERY_ORDER']
   }
 
   if (isExport) {
@@ -68,7 +73,11 @@ export type Role = 'owner' | 'manager' | 'team_lead' | 'staff' | 'viewer'
 
 export type PermissionAction = 'view' | 'edit' | 'download' | 'delete'
 
-export type AuditAction = 'view' | 'download' | 'edit' | 'delete' | 'upload' | 'share' | 'restore'
+export type TransportMode = 'air' | 'sea' | 'multimodal'
+
+export type ShipmentDirection = 'export' | 'import'
+
+export type AuditAction = 'view' | 'download' | 'edit' | 'delete' | 'upload' | 'share' | 'restore' | 'convert'
 
 export interface Organization {
   id: string
@@ -131,11 +140,15 @@ export interface Shipment {
   blNo: string
   customerId: string
   departmentId?: string | null
-  mode: 'sea' | 'air' | 'road'
+  direction?: ShipmentDirection
+  mode: TransportMode
   origin: string
   destination: string
   etd: string
   eta: string
+  customsDeclNo?: string
+  consigneeName?: string
+  shipperName?: string
   status: ShipmentStatus
   draftStep?: number
   extra?: any
@@ -177,7 +190,11 @@ export interface DocumentFile {
   ocrText: string
   versions: DocumentVersion[]
   lock?: DocumentLock
+  mimeType?: string
+  checksumSha256?: string
+  retentionYears?: number
   retentionUntil: string
+  convertedFromDocId?: string
   archiveBoxId?: string
 }
 

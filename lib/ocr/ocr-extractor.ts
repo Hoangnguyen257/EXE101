@@ -5,6 +5,9 @@
 
 import { PDFParse } from 'pdf-parse'
 import { createWorker } from 'tesseract.js'
+import mammoth from 'mammoth'
+import WordExtractor from 'word-extractor'
+import * as XLSX from 'xlsx'
 
 export interface ExtractedLogisticsData {
   jobNo?: string
@@ -12,6 +15,10 @@ export interface ExtractedLogisticsData {
   invoiceNo?: string
   containerNo?: string
   containers?: string[]
+  customsDeclNo?: string
+  taxCode?: string
+  hsCode?: string
+  consignee?: string
   portOfLoading?: string
   portOfDischarge?: string
   docDate?: string
@@ -31,6 +38,10 @@ const POL_REGEX = /(?:PORT\s*OF\s*LOADING|POL|CẢNG\s*XẾP\s*HÀNG)(?:\s*\([A-
 const POD_REGEX = /(?:PORT\s*OF\s*DISCHARGE|POD|CẢNG\s*DỠ\s*HÀNG)(?:\s*\([A-Z]+\))?[\s.:#-]*([A-Za-z0-9\s,./()À-ỹ-]{3,60})(?:\n|\r|$)/iu
 const DATE_REGEX = /\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2})\b/
 const VESSEL_REGEX = /(?:VESSEL|TÀU|FEEDER)[\s.:-]*([A-Z0-9\s.-]{3,30})(?:\s*V\.|VOY|VOYAGE|$)/i
+const CUSTOMS_DECL_REGEX = /(?:SỐ\s*TỜ\s*KHAI|TỜ\s*KHAI\s*(?:HẢI\s*QUAN)?(?:\s*SỐ)?|DECLARATION\s*(?:NO|NUMBER|#))[\s.:#-]*([A-Z0-9-]{8,18})\b/iu
+const TAX_CODE_REGEX = /(?:MST|MÃ\s*SỐ\s*THUẾ|TAX\s*(?:CODE|ID))[\s.:#-]*(\d{10}(?:-\d{3})?)\b/iu
+const HS_CODE_REGEX = /(?:HS\s*(?:CODE)?|MÃ\s*HS)[\s.:#-]*(\d{4}(?:\.\d{2}){0,3})\b/iu
+const CONSIGNEE_REGEX = /(?:CONSIGNEE|NGƯỜI\s*NHẬN\s*HÀNG)[\s.:-]*([A-Za-z0-9\s,./()À-ỹ&-]{3,80})(?:\n|\r|$)/iu
 
 /**
  * Trích xuất các trường thông tin logistics trọng yếu từ văn bản thô
@@ -132,9 +143,46 @@ export function extractLogisticsFields(rawText: string): ExtractedLogisticsData 
   }
   maxPossibleScore += 5
 
+  // 8. Mã tờ khai hải quan, MST, HS Code, Consignee, Vessel (trường bổ sung EXE2)
+  const customsMatch = rawText.match(CUSTOMS_DECL_REGEX)
+  if (customsMatch) {
+    result.customsDeclNo = customsMatch[1].trim()
+    result.matchedFields.push('customsDeclNo')
+  }
+
+  const taxMatch = rawText.match(TAX_CODE_REGEX)
+  if (taxMatch) {
+    result.taxCode = taxMatch[1].trim()
+    result.matchedFields.push('taxCode')
+  }
+
+  const hsMatch = rawText.match(HS_CODE_REGEX)
+  if (hsMatch) {
+    result.hsCode = hsMatch[1].trim()
+    result.matchedFields.push('hsCode')
+  }
+
+  const consigneeMatch = rawText.match(CONSIGNEE_REGEX)
+  if (consigneeMatch) {
+    const cleanConsignee = consigneeMatch[1].replace(/[\n\r]/g, ' ').trim()
+    if (cleanConsignee.length >= 3) {
+      result.consignee = cleanConsignee
+      result.matchedFields.push('consignee')
+    }
+  }
+
+  const vesselMatch = rawText.match(VESSEL_REGEX)
+  if (vesselMatch) {
+    const cleanVessel = vesselMatch[1].trim()
+    if (cleanVessel.length >= 3) {
+      result.vesselName = cleanVessel
+      result.matchedFields.push('vesselName')
+    }
+  }
+
   // Tính điểm tin cậy tổng thể (Percentage: 0 - 100%)
   const hasCoreLogisticsField = Boolean(
-    result.containerNo || result.blNo || result.jobNo || result.invoiceNo
+    result.containerNo || result.blNo || result.jobNo || result.invoiceNo || result.customsDeclNo
   )
   const rawConfidence = maxPossibleScore > 0 ? (totalScore / maxPossibleScore) * 100 : 0
   const minFloor = hasCoreLogisticsField ? 50 : 20
@@ -292,7 +340,7 @@ export async function extractTextFromPdfWithLayout(buffer: Buffer): Promise<PdfL
             const base64Data = targetPageShot.dataUrl.replace(/^data:image\/[a-z]+;base64,/, '')
             const imgBuffer = Buffer.from(base64Data, 'base64')
             const ocrRes = await recognizeImageWithTesseract(imgBuffer)
-            if (ocrRes.text && ocrRes.text.length > 10) {
+            if (ocrRes.text && ocrRes.text.length > 5) {
               pageFormattedText = ocrRes.text
               result.isScannedImage = true
             }
@@ -325,11 +373,133 @@ export async function extractTextFromPdfWithLayout(buffer: Buffer): Promise<PdfL
 }
 
 /**
- * Trích xuất văn bản từ tập tin PDF có Text Layer bằng thư viện pdf-parse thật sự với bảo toàn định dạng
+ * Trích xuất văn bản từ tập tin PDF (có Text Layer hoặc PDF scan ảnh)
  */
 export async function extractTextFromPdf(buffer: Buffer): Promise<string> {
   const layoutResult = await extractTextFromPdfWithLayout(buffer)
+  if (layoutResult.text && layoutResult.text.replace(/\s+/g, '').length >= 10) {
+    return layoutResult.text
+  }
+
+  // Fallback bổ sung cho PDF scan nhúng JPEG stream khi render trang không khả dụng
+  const embeddedJpegTexts = await extractTextFromEmbeddedPdfJpegs(buffer)
+  if (embeddedJpegTexts.length > 0) {
+    return normalizeLogisticsText(embeddedJpegTexts.join('\n\n--- HẾT TRANG ---\n\n'))
+  }
+
   return layoutResult.text
+}
+
+/**
+ * Quét trực tiếp các luồng ảnh JPEG (/DCTDecode) nhúng trong PDF scan để nhận dạng bằng Tesseract OCR
+ */
+async function extractTextFromEmbeddedPdfJpegs(buffer: Buffer): Promise<string[]> {
+  const texts: string[] = []
+  let offset = 0
+  let count = 0
+
+  while (offset < buffer.length && count < 10) {
+    const startIdx = buffer.indexOf(Buffer.from([0xff, 0xd8, 0xff]), offset)
+    if (startIdx === -1) break
+    const endIdx = buffer.indexOf(Buffer.from([0xff, 0xd9]), startIdx + 3)
+    if (endIdx === -1) break
+
+    const jpegBuf = buffer.subarray(startIdx, endIdx + 2)
+    if (jpegBuf.length > 512) {
+      const ocrRes = await recognizeImageWithTesseract(jpegBuf)
+      if (ocrRes.text && ocrRes.text.trim().length > 5) {
+        texts.push(ocrRes.text.trim())
+      }
+      count++
+    }
+    offset = endIdx + 2
+  }
+  return texts
+}
+
+/**
+ * Trích xuất văn bản từ tập tin Word (.docx và .doc)
+ */
+export async function extractTextFromWord(buffer: Buffer, fileName: string): Promise<string> {
+  const ext = fileName.toLowerCase().slice(fileName.lastIndexOf('.'))
+
+  if (ext === '.docx') {
+    try {
+      const res = await mammoth.extractRawText({ buffer })
+      if (res.value && res.value.trim().length > 0) {
+        return normalizeLogisticsText(res.value)
+      }
+    } catch (err) {
+      console.warn('Lỗi mammoth.extractRawText (.docx), chuyển sang WordExtractor:', err)
+    }
+  }
+
+  // Hỗ trợ .doc (OLE2 binary) hoặc fallback cho .docx
+  try {
+    const extractor = new WordExtractor()
+    const doc = await extractor.extract(buffer)
+    const parts = [
+      doc.getHeaders?.({ includeFooters: false }),
+      doc.getBody?.(),
+      doc.getTextboxes?.(),
+      doc.getFooters?.(),
+    ].filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+
+    if (parts.length > 0) {
+      return normalizeLogisticsText(parts.join('\n\n'))
+    }
+  } catch (err) {
+    console.warn('Lỗi WordExtractor (.doc):', err)
+  }
+
+  // Fallback nếu là file RTF đội lốt .doc
+  const ascii = buffer.toString('utf-8', 0, Math.min(buffer.length, 200000))
+  if (ascii.startsWith('{\\rtf')) {
+    const stripped = ascii
+      .replace(/\\par[d]?/g, '\n')
+      .replace(/\{\\[^{}]+\}/g, '')
+      .replace(/\\[a-z]+\d*\s?/gi, '')
+      .replace(/[{}]/g, '')
+    return normalizeLogisticsText(stripped)
+  }
+
+  return `Chứng từ Word: ${fileName}`
+}
+
+/**
+ * Trích xuất văn bản từ tập tin Excel (.xls và .xlsx)
+ */
+export function extractTextFromExcel(buffer: Buffer, fileName: string): string {
+  try {
+    const workbook = XLSX.read(buffer, { type: 'buffer' })
+    const sheetTexts: string[] = []
+
+    for (const sheetName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[sheetName]
+      if (!sheet) continue
+      const rows = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' })
+      const nonEmptyRows = rows
+        .map((row) =>
+          (Array.isArray(row) ? row : [])
+            .map((cell) => String(cell ?? '').trim())
+            .filter(Boolean)
+            .join(' | ')
+        )
+        .filter(Boolean)
+
+      if (nonEmptyRows.length > 0) {
+        sheetTexts.push(`[Sheet: ${sheetName}]\n${nonEmptyRows.join('\n')}`)
+      }
+    }
+
+    if (sheetTexts.length > 0) {
+      return normalizeLogisticsText(sheetTexts.join('\n\n'))
+    }
+  } catch (err) {
+    console.warn('Lỗi đọc bảng tính Excel:', err)
+  }
+
+  return `Chứng từ Excel: ${fileName}`
 }
 
 function escapeHtml(str: string): string {
@@ -447,6 +617,14 @@ export async function extractTextFromBufferAsync(buffer: Buffer, fileName: strin
 
   if (ext === '.txt' || ext === '.csv') {
     return buffer.toString('utf-8', 0, Math.min(buffer.length, 100000))
+  }
+
+  if (ext === '.docx' || ext === '.doc') {
+    return extractTextFromWord(buffer, fileName)
+  }
+
+  if (ext === '.xlsx' || ext === '.xls') {
+    return extractTextFromExcel(buffer, fileName)
   }
 
   if (ext === '.pdf') {
